@@ -20,6 +20,9 @@ Shortcuts, the state format and the supported formats. Installation is in
 | Remove the selection from the playlist | `Delete` / `Backspace` | `Delete` / `Backspace` |
 | Seek | click or drag the progress bar | click or drag the progress bar |
 | Volume | click or drag the volume bar | click or drag the volume bar |
+| Move keyboard focus between the volume and seek bars | `Tab` | `Tab` |
+| Nudge a focused bar | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` |
+| Type an exact value | click the percentage or the elapsed time, then `Enter` | click the percentage or the elapsed time, then `Enter` |
 | Close the equalizer or About | `Esc` or click outside | `Esc` or click outside |
 | Quit | `Cmd+Q` | `Ctrl+Q` |
 
@@ -27,6 +30,24 @@ Removing a row never deletes the file. Missing files are dropped from the
 playlist when Skald starts, so a moved library does not leave dead rows. The
 new playlist order is saved to `state.json`, so rows moved up or down keep
 their place after a restart.
+
+## Sliders
+
+The volume and seek bars share one interaction model. The padded row around each
+bar is the control, so a click anywhere on it jumps straight to that point and a
+drag keeps following the pointer even when it leaves the bar. Hovering, dragging
+or keyboard focus draws a halo around the thumb, and hovering or dragging also
+shows the live value above it; the thumb displays a grab cursor that closes while
+it is dragged.
+
+`Tab` moves keyboard focus through the volume bar, the seek bar and nothing. A
+focused bar steps with `←` / `→` (1% of volume, 5 s of track time) and
+`PageUp` / `PageDown` (10% and 30 s), while `Home` / `End` jump to the minimum and
+maximum. The percentage beside the volume bar and the elapsed time above the seek
+bar are editable: click either, type a value (`ss`, `m:ss` or `h:mm:ss` for the
+seek bar) and press `Enter` to apply it or `Esc` to discard it. While a value is
+being typed the playlist shortcuts above are ignored, so `Backspace` and `Enter`
+edit the number instead of the playlist.
 
 ## Supported formats
 
