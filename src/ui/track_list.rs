@@ -289,6 +289,11 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_playlist_has_a_single_slot() {
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 3.0, TOP, 0, 0), 0);
+    }
+
+    #[test]
     fn the_header_and_the_blank_strip_stay_inside_the_window() {
         // Scrolled down, the header still means the top of the visible window.
         assert_eq!(drop_slot(TOP + 4.0, TOP, 5, 30), 5);

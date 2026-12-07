@@ -406,11 +406,7 @@ impl SkaldApp {
         self.current = self.current.map(|row| moved_to[row]);
         // Dropping in the strip below the last visible row lands the block just
         // past the fold; reveal it instead of letting it disappear.
-        let first_moved = new_order
-            .iter()
-            .position(|row| moving.contains(row))
-            .unwrap_or(0);
-        self.scroll = scroll_to_show(self.scroll, count, first_moved);
+        self.scroll = scroll_to_show(self.scroll, count, first_moved(&new_order, &moving));
         self.drop_slot = None;
         self.save_state();
         cx.notify();
@@ -1025,6 +1021,15 @@ fn reorder_order(order: &[usize], moving: &HashSet<usize>, slot: usize) -> Vec<u
     kept
 }
 
+/// The step where the moved block starts in `new_order`, so the list can be
+/// scrolled to reveal it after a drop.
+fn first_moved(new_order: &[usize], moving: &HashSet<usize>) -> usize {
+    new_order
+        .iter()
+        .position(|row| moving.contains(row))
+        .unwrap_or(0)
+}
+
 fn path_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -1096,5 +1101,15 @@ mod tests {
     fn dropping_a_block_back_in_place_changes_nothing() {
         assert_eq!(drop_at(1, &[1, 2], 5), vec![0, 1, 2, 3, 4]);
         assert_eq!(drop_at(0, &[0], 3), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn the_reveal_targets_the_first_moved_row() {
+        let order = drop_at(0, &[3], 6);
+        assert_eq!(first_moved(&order, &selection(&[3])), 0);
+        let order = drop_at(2, &[4], 6);
+        assert_eq!(first_moved(&order, &selection(&[4])), 2);
+        let order = drop_at(6, &[0], 6);
+        assert_eq!(first_moved(&order, &selection(&[0])), 5);
     }
 }

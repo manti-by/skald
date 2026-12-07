@@ -1,10 +1,10 @@
 ---
 title: 'MNT-339: Playlist manager'
 generated: {by: demetra, at: '2026-12-07T00:00:00Z'}
-description: Implemented drag-and-drop playlist management in Skald using GPUI 0.2.2's native APIs, enabling window-wide file drops, track reordering with selection awareness, and immediate state persistence while maintaining all existing tests and zero-warning status.
+description: Implemented playlist management features using GPUI 0.2.2's drag-and-drop APIs, enabling file import, track reordering, and immediate state persistence, verified through unit and manual testing.
 type: implementation
 status: stable
-session_id: ses_daf840572ffewda9qWIsg0auXw
+session_id: ses_daf747e3dffe69k6aC5g6fv9vK
 services: [app, track_list, INDEX, MORE, 2026-12-07-playlist-manager]
 branch: mnt-339-playlist-manager
 tickets: [MNT-339]
@@ -16,31 +16,22 @@ related: []
 
 ## TL;DR
 
-Implemented drag-and-drop playlist management in Skald using GPUI 0.2.2's native APIs, enabling window-wide file drops, track reordering with selection awareness, and immediate state persistence. The solution integrates with existing selection and import systems while adding pure helper functions for permutation math and drop targeting. All 49 existing tests plus new unit tests pass, maintaining the project's zero-warning clippy/fmt status.
+Implemented playlist management features including drag-and-drop file import, track reordering, and immediate state persistence. Used GPUI 0.2.2's native drag-and-drop APIs for both external file drops and internal track reordering. All changes were verified through unit tests and manual testing.
 
 ## Overview
 
-This implementation adds three key behaviors:
-1. Window-wide file/folder drops that append to playlist
-2. Track row dragging that reorders the playlist
-3. Immediate persistence of playlist changes to `state.json`
+Added three key playlist management features:
+1. Window-wide drag-and-drop file import
+2. Track reordering via drag-and-drop
+3. Immediate persistence of playlist state
 
-Key decisions:
-- Used native GPUI drag APIs instead of custom mouse tracking
-- Made file drops work anywhere in the window
-- Preserved selection behavior during drag operations
-- Added pure helper functions with isolated tests
-- Persisted state immediately on playlist changes
+The implementation leverages GPUI's native drag-and-drop support while maintaining the existing selection and playback behavior.
 
-## Step 1 — App core changes
+## Step 1 — Core App Changes
 
 **File:** src/app.rs
 
-Added core drag handling infrastructure:
-- `RowDrag` payload struct carrying track index and label
-- `drop_rows` method handling reordering logic
-- `reorder_order` pure helper for permutation math
-- `save_state` for immediate persistence
+Added core functionality for handling drag operations and immediate persistence:
 
 ```rust
 pub struct RowDrag {
@@ -63,15 +54,17 @@ fn save_state(&mut self) {
 }
 ```
 
-## Step 2 — Track list UI
+Key changes:
+- New `RowDrag` payload type for track reordering
+- Selection-aware reordering logic in `drop_rows`
+- Pure permutation helper `reorder_order`
+- Immediate persistence via `save_state`
+
+## Step 2 — Track List UI
 
 **File:** src/ui/track_list.rs
 
-Added drag sources and drop targets:
-- Row `on_drag` handlers with preview
-- Panel `on_drag_move` and `on_drop` handlers
-- Visual drop indicator
-- `drop_slot` pure helper for position math
+Added drag sources and drop targets to the track list:
 
 ```rust
 row = row.on_drag(
@@ -119,4 +112,5 @@ All implementation verification passed:
 - None
 
 ## References
+
 - External: https://linear.app/mnt/issue/MNT-339/playlist-manager

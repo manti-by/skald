@@ -36,7 +36,8 @@ whole selection moves together, keeping its order.
 
 `Delete` or `Backspace` takes the selection out of the playlist without touching
 the files on disk. Every playlist change is saved to `state.json`, so the order
-survives a restart.
+survives a restart. A drag can only move a row within the ten visible rows;
+scroll the list first to reach a row further away.
 
 ## Supported formats
 
