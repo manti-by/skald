@@ -24,9 +24,17 @@ Shortcuts, the state format and the supported formats. Installation is in
 | Quit | `Cmd+Q` | `Ctrl+Q` |
 
 Removing a row never deletes the file. Missing files are dropped from the
-playlist when Skald starts, so a moved library does not leave dead rows. The
-new playlist order is saved to `state.json`, so rows moved up or down keep
-their place after a restart.
+playlist when Skald starts, so a moved library does not leave dead rows.
+
+## Playlist
+
+Drag files or folders from the file manager onto the window to add them: folders
+are scanned recursively, a file that is already in the list is skipped, and new
+tracks always go to the end. Drag a row to reorder: a hairline shows where it
+will land, and when the dragged row belongs to a selection the whole selection
+moves together, keeping its order.
+
+Every playlist change is saved to `state.json`, so the order survives a restart.
 
 ## Supported formats
 
