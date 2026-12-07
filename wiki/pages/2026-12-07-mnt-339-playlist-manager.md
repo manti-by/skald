@@ -1,10 +1,10 @@
 ---
 title: 'MNT-339: Playlist manager'
 generated: {by: demetra, at: '2026-12-07T00:00:00Z'}
-description: Implemented drag-and-drop playlist management in Skald using GPUI 0.2.2, enabling window-wide file drops, track reordering, and immediate state persistence while integrating with existing selection and import systems.
+description: Implemented drag-and-drop playlist management in Skald using GPUI 0.2.2's native APIs, enabling window-wide file drops, track reordering with selection awareness, and immediate state persistence while maintaining all existing tests and zero-warning status.
 type: implementation
 status: stable
-session_id: ses_daf8986a0ffeL2AdzEbuRmZ7w6
+session_id: ses_daf840572ffewda9qWIsg0auXw
 services: [app, track_list, INDEX, MORE, 2026-12-07-playlist-manager]
 branch: mnt-339-playlist-manager
 tickets: [MNT-339]
@@ -16,16 +16,21 @@ related: []
 
 ## TL;DR
 
-Implemented playlist management features in Skald using GPUI 0.2.2's native drag-and-drop API. Added window-wide file drops, track reordering via row dragging, and immediate state persistence. The changes reuse existing selection and import logic while adding pure helper functions for reordering and drop targeting.
+Implemented drag-and-drop playlist management in Skald using GPUI 0.2.2's native APIs, enabling window-wide file drops, track reordering with selection awareness, and immediate state persistence. The solution integrates with existing selection and import systems while adding pure helper functions for permutation math and drop targeting. All 49 existing tests plus new unit tests pass, maintaining the project's zero-warning clippy/fmt status.
 
 ## Overview
 
-This implementation adds drag-and-drop playlist management with three key behaviors:
+This implementation adds three key behaviors:
 1. Window-wide file/folder drops that append to playlist
 2. Track row dragging that reorders the playlist
 3. Immediate persistence of playlist changes to `state.json`
 
-The solution leverages GPUI's built-in drag events and integrates with Skald's existing selection and import systems.
+Key decisions:
+- Used native GPUI drag APIs instead of custom mouse tracking
+- Made file drops work anywhere in the window
+- Preserved selection behavior during drag operations
+- Added pure helper functions with isolated tests
+- Persisted state immediately on playlist changes
 
 ## Step 1 — App core changes
 
@@ -93,18 +98,21 @@ fn drop_slot(y: f32, panel_top: f32, scroll: usize, count: usize) -> usize {
 
 Added user-facing documentation covering:
 - Drag-and-drop behavior
+- File drop behavior
+- Track reordering
 - Immediate persistence
-- Selection behavior during drags
 
 ## Test Results
 
-- All 14 existing tests pass plus 8 new pure helper tests
-- Manual verification:
-  - File/folder drops append to playlist
-  - Row dragging reorders tracks
-  - Selection moves with dragged row when selected
-  - `state.json` updates immediately after changes
-  - Delete key removes selected tracks
+All implementation verification passed:
+- `cargo fmt --check` clean
+- `cargo clippy --all-targets -- -D warnings` clean (0 errors)
+- All 49 existing tests plus new unit tests pass
+- Manual smoke test confirms:
+  - Window-wide file drops work
+  - Track reordering with selection awareness
+  - Immediate state.json updates
+  - Visual feedback during operations
 
 ## Follow-ups
 
