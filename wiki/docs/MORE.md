@@ -28,13 +28,15 @@ playlist when Skald starts, so a moved library does not leave dead rows.
 
 ## Playlist
 
-Drag files or folders from the file manager onto the window to add them: folders
-are scanned recursively, a file that is already in the list is skipped, and new
-tracks always go to the end. Drag a row to reorder: a hairline shows where it
-will land, and when the dragged row belongs to a selection the whole selection
-moves together, keeping its order.
+Drag files or folders from the file manager anywhere onto the window to add
+them: folders are scanned recursively, a file that is already in the list is
+skipped, and new tracks always go to the end. Drag a row to reorder: a hairline
+shows where it will land, and when the dragged row belongs to a selection the
+whole selection moves together, keeping its order.
 
-Every playlist change is saved to `state.json`, so the order survives a restart.
+`Delete` or `Backspace` takes the selection out of the playlist without touching
+the files on disk. Every playlist change is saved to `state.json`, so the order
+survives a restart.
 
 ## Supported formats
 

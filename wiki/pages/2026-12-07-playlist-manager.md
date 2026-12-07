@@ -1,7 +1,7 @@
 # MNT-339: Playlist manager
 
 Date: 2026-12-07
-Ticket: MNT-339
+Ticket: MNT-339 (branch `mnt-339-playlist-manager`)
 
 ## Context
 
@@ -16,14 +16,16 @@ immediate save.
 
 - `src/app.rs` — `RowDrag`, the payload a dragged row carries (`index` plus the
   row title for the ghost row); `SkaldApp::drop_rows`, which moves the dragged
-  row, or the whole selection when the dragged row is part of it, to a slot and
+  row, or the whole selection when the dragged row is part of it, to a slot,
   remaps `selected` and `current` through the same inversion `move_selected`
-  uses; the pure `reorder_order` permutation beside `move_selected_order`;
+  uses, and scrolls the block back into view when it lands past the fold; the
+  pure `reorder_order` permutation beside `move_selected_order`;
   `save_state`, which writes `state.json` at once for the one-shot edits (a
   drop or an import) and clears `state_dirty`; an `on_drop::<ExternalPaths>`
-  handler on the root element that hands dropped paths to `import_paths`; and
+  handler on the root element that hands dropped paths to `import_paths`;
   `collapse_selection`, which lets `click_row` keep a multi-row selection
-  together on a plain press so it can be dragged.
+  together on a plain press so it can be dragged; and the `tick()` guard that
+  drops a slot whose drag ended outside the list.
 - `src/ui/track_list.rs` — each row is a drag source (`on_drag`), the panel is
   the drop target (`on_drag_move` for the live slot, `on_drop` for the commit),
   `RowDragPreview` is the ghost row that follows the pointer, `drop_slot` maps

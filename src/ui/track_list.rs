@@ -233,9 +233,11 @@ struct RowDragPreview {
 impl Render for RowDragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .max_w(px(COL_ARTIST + COL_TITLE))
             .px(px(LIST_INSET))
             .py(px(6.))
             .rounded(px(3.))
+            .truncate()
             .bg(self.card)
             .text_size(px(13.))
             .text_color(self.text)

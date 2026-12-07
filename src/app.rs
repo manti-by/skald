@@ -404,7 +404,13 @@ impl SkaldApp {
             .collect();
         self.selected = moving.iter().map(|row| moved_to[*row]).collect();
         self.current = self.current.map(|row| moved_to[row]);
-        self.scroll = self.scroll.min(self.max_scroll());
+        // Dropping in the strip below the last visible row lands the block just
+        // past the fold; reveal it instead of letting it disappear.
+        let first_moved = new_order
+            .iter()
+            .position(|row| moving.contains(row))
+            .unwrap_or(0);
+        self.scroll = scroll_to_show(self.scroll, count, first_moved);
         self.drop_slot = None;
         self.save_state();
         cx.notify();

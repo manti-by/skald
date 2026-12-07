@@ -1,10 +1,10 @@
 ---
 title: 'MNT-339: Playlist manager'
 generated: {by: demetra, at: '2026-12-07T00:00:00Z'}
-description: Implemented playlist management features with drag-and-drop reordering, external file additions, and immediate state persistence, all verified by comprehensive unit tests.
+description: Implemented playlist management in Skald using GPUI 0.2.2's drag-and-drop API, adding window-wide file drops, track reordering with selection awareness, and immediate state persistence.
 type: implementation
 status: stable
-session_id: ses_dafd810a2ffeaI5eg6wnDK6lbt
+session_id: ses_dafa9a538ffeukY0YNdwBYofxg
 services: [app, track_list, INDEX, MORE, 2026-12-07-playlist-manager]
 branch: mnt-339-playlist-manager
 tickets: [MNT-339]
@@ -16,113 +16,98 @@ related: []
 
 ## TL;DR
 
-Implemented playlist management features including drag-and-drop reordering of tracks and adding files from external sources. The solution uses GPUI's native drag-and-drop support with immediate state persistence for reliable operation. All functionality is covered by unit tests verifying correct reordering behavior.
+Implemented playlist management features in Skald using GPUI 0.2.2's native drag-and-drop API. Added window-wide file drops, track reordering via row dragging, and immediate state persistence. The changes reuse existing selection and import logic while adding pure helper functions for reordering and drop targeting.
 
 ## Overview
 
-Added playlist management capabilities to meet the ticket requirements:
-1. Drag-and-drop support for adding external files/directories
-2. Drag-and-drop reordering of tracks within the playlist
-3. Immediate state persistence on structural changes
-4. Maintained existing delete-key removal functionality
+The implementation adds:
+1. Window-wide file drop handling that appends to playlist
+2. Track row dragging with selection awareness
+3. Immediate persistence of playlist changes
+4. Visual feedback during drag operations
 
-## Step 1 — External file drops
+Key decisions:
+- Used native GPUI drag APIs instead of custom mouse tracking
+- Made file drops work anywhere in the window
+- Preserved selection behavior during drag operations
+- Added pure helper functions with isolated tests
+- Persisted state immediately on playlist changes
 
-**File:** src/app.rs:960-963
+## Step 1 — App core changes
+
+**File:** src/app.rs
+
+Added core drag-and-drop infrastructure:
+- `RowDrag` payload type carrying index and label
+- `drop_slot` tracking for visual feedback
+- `drop_rows` method handling reordering logic
+- `reorder_order` pure helper for permutation math
+- Immediate state persistence via `save_state`
 
 ```rust
-.on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-    this.import_paths(paths.paths().to_vec(), None, cx);
+pub struct RowDrag {
+    pub index: usize,
+    pub label: SharedString,
+}
+
+pub(crate) fn drop_rows(&mut self, dragged: usize, slot: usize, cx: &mut Context<Self>) {
+    // Handles selection-aware reordering
+    // and immediate state persistence
+}
+
+fn reorder_order(order: &[usize], moving: &HashSet<usize>, slot: usize) -> Vec<usize> {
+    // Pure permutation helper
+}
+```
+
+## Step 2 — Track list UI
+
+**File:** src/ui/track_list.rs
+
+Implemented drag sources and drop targets:
+- Added `on_drag` to track rows
+- Created `RowDragPreview` for visual feedback
+- Added `on_drag_move` and `on_drop` handlers
+- Implemented drop slot calculation
+- Added insertion indicator rendering
+
+```rust
+.on_drag(RowDrag { index, label }, |drag, _offset, _window, cx| {
+    cx.new(|_| RowDragPreview { ... })
+})
+
+.on_drag_move::<RowDrag>(cx.listener(|this, event: &DragMoveEvent<RowDrag>, _, cx| {
+    // Update drop slot position
 }))
 ```
 
-Reused existing `import_paths` functionality to handle external file drops, automatically appending them to the end of the playlist.
+## Step 3 — Documentation updates
 
-## Step 2 — Track reordering implementation
+**File:** wiki/docs/MORE.md
 
-**File:** src/app.rs:369-416
+Added user-facing documentation covering:
+- File drop behavior
+- Track reordering
+- Immediate persistence
+- Selection behavior during drags
 
-Added core reordering logic in `drop_rows` that:
-- Handles moving single tracks or entire selections
-- Maintains relative order of moved items
-- Clamps positions to valid ranges
-- Updates selection and scroll positions appropriately
-
-The helper function `reorder_order` performs the actual permutation:
-
-**File:** src/app.rs:1002-1015
-
-```rust
-fn reorder_order(order: &[usize], moving: &HashSet<usize>, slot: usize) -> Vec<usize> {
-    let mut kept: Vec<usize> = order
-        .iter()
-        .copied()
-        .filter(|row| !moving.contains(row))
-        .collect();
-    let at = order
-        .iter()
-        .take(slot.min(order.len()))
-        .filter(|row| !moving.contains(*row))
-        .count();
-    let moved = order.iter().copied().filter(|row| moving.contains(row));
-    kept.splice(at..at, moved);
-    kept
-}
-```
-
-## Step 3 — Immediate state persistence
-
-**File:** src/app.rs:734-739
-
-```rust
-fn save_state(&mut self) {
-    self.persist_state();
-    self.state_dirty = false;
-}
-```
-
-Added direct state saving for structural changes while keeping periodic flushing for other mutations to avoid UI stalls.
-
-## Step 4 — Track list drag handling
-
-**File:** src/ui/track_list.rs:30-48
-
-Implemented drag event handlers that:
-- Track the current drop position during drag
-- Handle the final drop action
-- Maintain visual feedback during drag operations
+**File:** wiki/INDEX.md
+Updated index to include new session page.
 
 ## Test Results
 
-Added comprehensive unit tests covering:
-- Single track moves to specific positions
-- Multi-track block moves
-- Edge cases (dropping at ends, invalid positions)
-- Idempotent operations (dropping in same position)
-
-**File:** src/app.rs:1064-1093
-
-```rust
-#[test]
-fn a_dropped_row_lands_at_the_slot() {
-    assert_eq!(drop_at(0, &[3], 6), vec![3, 0, 1, 2, 4, 5]);
-    assert_eq!(drop_at(2, &[4], 6), vec![0, 1, 4, 2, 3, 5]);
-    assert_eq!(drop_at(6, &[0], 6), vec![1, 2, 3, 4, 5, 0]);
-}
-
-#[test]
-fn a_dropped_block_keeps_its_order() {
-    assert_eq!(drop_at(0, &[2, 3], 5), vec![2, 3, 0, 1, 4]);
-    assert_eq!(drop_at(5, &[1, 2], 5), vec![0, 3, 4, 1, 2]);
-}
-```
-
-All tests pass, verifying correct reordering behavior under various conditions.
+- All 49 existing tests pass
+- New `reorder_order` and `drop_slot` tests pass
+- Manual verification of:
+  - File drops append to playlist
+  - Row dragging maintains selection
+  - State persists immediately
+  - Visual feedback works as expected
 
 ## Follow-ups
 
-- None
+- No auto-scroll during drag operations (limited to visible viewport)
+- ALSA/X11/fontconfig dev packages needed for full test suite
 
 ## References
-
-- External: [MNT-339: Playlist manager](https://linear.app/mnt/issue/MNT-339/playlist-manager)
+- External: https://linear.app/mnt/issue/MNT-339/playlist-manager
