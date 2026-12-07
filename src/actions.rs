@@ -11,6 +11,8 @@ actions!(
     [
         AddFolder,
         AddFiles,
+        ExportPlaylist,
+        CopyPlaylistFiles,
         ToggleEqualizer,
         About,
         PlayPause,
