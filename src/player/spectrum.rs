@@ -85,13 +85,10 @@ impl SpectrumAnalyzer {
         let scale = 2.0 / FFT_SIZE as f32;
         let mut column = Vec::with_capacity(ROWS);
         for &(low, high) in &self.bin_ranges {
-            let mut peak = 0.0f32;
-            for bin in low..=high {
-                let value = self.buffer[bin].norm() * scale;
-                if value > peak {
-                    peak = value;
-                }
-            }
+            let peak = self.buffer[low..=high]
+                .iter()
+                .map(|bin| bin.norm() * scale)
+                .fold(0.0f32, f32::max);
             let db = 20.0 * peak.max(1e-9).log10();
             let normalized = ((db - DB_FLOOR) / -DB_FLOOR).clamp(0.0, 1.0);
             column.push(normalized.powf(1.15));
