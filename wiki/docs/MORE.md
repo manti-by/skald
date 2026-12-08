@@ -42,23 +42,24 @@ the files on disk. Every playlist change is saved to `state.json`, so the order
 survives a restart. A drag can only move a row within the ten visible rows;
 scroll the list first to reach a row further away.
 
-## Sliders
+## Exporting the playlist
 
-The volume and seek bars share one interaction model. The padded row around each
-bar is the control, so a click anywhere on it jumps straight to that point and a
-drag keeps following the pointer even when it leaves the bar. Hovering, dragging
-or keyboard focus draws a halo around the thumb, and hovering or dragging also
-shows the live value above it; the thumb displays a grab cursor that closes while
-it is dragged.
+Two commands in the File menu take the playlist out of Skald:
 
-`Tab` moves keyboard focus through the volume bar, the seek bar and nothing. A
-focused bar steps with `←` / `→` (1% of volume, 5 s of track time) and
-`PageUp` / `PageDown` (10% and 30 s), while `Home` / `End` jump to the minimum and
-maximum. The percentage beside the volume bar and the elapsed time above the seek
-bar are editable: click either, type a value (`ss`, `m:ss` or `h:mm:ss` for the
-seek bar) and press `Enter` to apply it or `Esc` to discard it. While a value is
-being typed the playlist shortcuts above are ignored, so `Backspace` and `Enter`
-edit the number instead of the playlist.
+- **Export Playlist as M3U…** saves the whole playlist, in playlist order, as
+  an extended M3U file: an `#EXTM3U` header, then an
+  `#EXTINF:<seconds>,<artist> - <title>` line and the track's file name for
+  every row. Entry lines are file names only — never directories — so the
+  playlist plays when its audio sits in the same folder. A chosen name without
+  `.m3u` gets the extension, and an existing playlist is replaced in place.
+- **Copy Playlist Files to Folder…** copies every track into a folder you pick.
+  Files already in that folder are never overwritten: a name in use becomes
+  `name (2).ext`, then `name (3).ext`, and so on. Tracks whose files are
+  missing or unreadable are skipped and counted.
+
+Copy the files first, then export the M3U into the same folder, and the two
+open as a portable playlist in any player. A failed export, or a copy that had
+to skip files, is reported in a dialog.
 
 ## Supported formats
 

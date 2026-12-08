@@ -5,8 +5,9 @@
 //! [`crate::ui`] are views over it and never touch the player directly.
 
 use crate::actions::{
-    About, AddFiles, AddFolder, CloseOverlay, MoveSelectedDown, MoveSelectedUp, PlayPause,
-    PlaySelected, RemoveSelected, SelectNext, SelectPrevious, ToggleEqualizer,
+    About, AddFiles, AddFolder, CloseOverlay, CopyPlaylistFiles, ExportPlaylist, MoveSelectedDown,
+    MoveSelectedUp, PlayPause, PlaySelected, RemoveSelected, SelectNext, SelectPrevious,
+    ToggleEqualizer,
 };
 use crate::library::{self, Track, format_clock};
 use crate::player::{Event, Player};
@@ -851,6 +852,112 @@ impl SkaldApp {
         .detach();
     }
 
+    // ------------------------------------------------------------------ export
+
+    pub(crate) fn export_playlist(&mut self, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            show_notice(
+                rfd::MessageLevel::Info,
+                "Nothing to export",
+                "The playlist is empty. Add a folder or some files first.".to_string(),
+                cx,
+            );
+            return;
+        }
+
+        let tracks = self.tracks.clone();
+        let future = rfd::AsyncFileDialog::new()
+            .set_title("Export Playlist")
+            .add_filter("M3U playlist", &["m3u"])
+            .set_file_name("playlist.m3u")
+            .save_file();
+        cx.spawn(async move |_, cx| {
+            let Some(handle) = future.await else {
+                return;
+            };
+            let path = handle.path().to_path_buf();
+            let result = cx
+                .background_executor()
+                .spawn(async move { library::export::write_m3u(&tracks, &path) })
+                .await;
+            match result {
+                Ok(path) => log::info!("exported the playlist to {}", path.display()),
+                Err(error) => {
+                    log::warn!("could not export the playlist: {error:#}");
+                    notice_dialog(
+                        rfd::MessageLevel::Error,
+                        "Export failed",
+                        format!("Could not write the playlist: {error:#}"),
+                    )
+                    .show()
+                    .await;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn copy_playlist_files(&mut self, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            show_notice(
+                rfd::MessageLevel::Info,
+                "Nothing to copy",
+                "The playlist is empty. Add a folder or some files first.".to_string(),
+                cx,
+            );
+            return;
+        }
+
+        let tracks = self.tracks.clone();
+        let future = rfd::AsyncFileDialog::new()
+            .set_title("Copy Playlist Files")
+            .pick_folder();
+        cx.spawn(async move |_, cx| {
+            let Some(handle) = future.await else {
+                return;
+            };
+            let destination = handle.path().to_path_buf();
+            let result = cx
+                .background_executor()
+                .spawn(async move { library::export::copy_files(&tracks, &destination) })
+                .await;
+            match result {
+                Ok(report) if report.skipped == 0 => {
+                    log::info!("copied {} playlist files", report.copied);
+                }
+                Ok(report) => {
+                    log::warn!(
+                        "copied {} files and skipped {}",
+                        report.copied,
+                        report.skipped
+                    );
+                    notice_dialog(
+                        rfd::MessageLevel::Warning,
+                        "Copy finished with problems",
+                        format!(
+                            "Copied {} of {} files. The others are missing or unreadable.",
+                            report.copied,
+                            report.copied + report.skipped
+                        ),
+                    )
+                    .show()
+                    .await;
+                }
+                Err(error) => {
+                    log::warn!("could not copy the playlist files: {error:#}");
+                    notice_dialog(
+                        rfd::MessageLevel::Error,
+                        "Copy failed",
+                        format!("Could not copy the playlist files: {error:#}"),
+                    )
+                    .show()
+                    .await;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn import_paths(
         &mut self,
         inputs: Vec<PathBuf>,
@@ -1214,6 +1321,10 @@ impl Render for SkaldApp {
             }))
             .on_action(cx.listener(|this, _: &AddFolder, _, cx| this.add_folder(cx)))
             .on_action(cx.listener(|this, _: &AddFiles, _, cx| this.add_files(cx)))
+            .on_action(cx.listener(|this, _: &ExportPlaylist, _, cx| this.export_playlist(cx)))
+            .on_action(
+                cx.listener(|this, _: &CopyPlaylistFiles, _, cx| this.copy_playlist_files(cx)),
+            )
             .on_action(cx.listener(|this, _: &ToggleEqualizer, _, cx| {
                 this.toggle_overlay(Overlay::Equalizer, cx)
             }))
@@ -1301,6 +1412,33 @@ fn first_moved(new_order: &[usize], moving: &HashSet<usize>) -> usize {
 
 fn path_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// A native message dialog describing how an export went.
+fn notice_dialog(
+    level: rfd::MessageLevel,
+    title: &'static str,
+    description: String,
+) -> rfd::AsyncMessageDialog {
+    rfd::AsyncMessageDialog::new()
+        .set_level(level)
+        .set_title(title)
+        .set_description(description)
+}
+
+/// Reports an outcome that never started, such as an empty playlist. The
+/// dialog is awaited on a detached task so the UI thread never blocks on it.
+fn show_notice(
+    level: rfd::MessageLevel,
+    title: &'static str,
+    description: String,
+    cx: &mut Context<SkaldApp>,
+) {
+    let dialog = notice_dialog(level, title, description);
+    cx.spawn(async move |_, _| {
+        dialog.show().await;
+    })
+    .detach();
 }
 
 #[cfg(test)]
