@@ -24,8 +24,8 @@ use crate::ui::theme::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, Pixels, Render, RenderImage,
-    ScrollDelta, SharedString, Window, div,
+    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, MouseButton, Pixels, Render,
+    RenderImage, ScrollDelta, SharedString, Window, div,
 };
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -1332,13 +1332,41 @@ impl Render for SkaldApp {
                 cx.listener(|this, _: &About, _, cx| this.toggle_overlay(Overlay::About, cx)),
             )
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| this.close_overlay(cx)))
-            .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_playback(cx)))
-            .on_action(cx.listener(|this, _: &PlaySelected, _, cx| this.play_selected(cx)))
-            .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| this.remove_selected(cx)))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_relative(-1, cx)))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_relative(1, cx)))
-            .on_action(cx.listener(|this, _: &MoveSelectedUp, _, cx| this.move_selected(-1, cx)))
-            .on_action(cx.listener(|this, _: &MoveSelectedDown, _, cx| this.move_selected(1, cx)))
+            .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.toggle_playback(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PlaySelected, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.play_selected(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.remove_selected(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.select_relative(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.select_relative(1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveSelectedUp, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.move_selected(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveSelectedDown, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.move_selected(1, cx)
+                }
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.import_paths(paths.paths().to_vec(), None, cx);
             }))
