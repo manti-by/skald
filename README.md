@@ -16,6 +16,8 @@ Built with Rust and [GPUI](https://gpui.rs), and runs on macOS and Ubuntu 24.04.
 - Double-click or Enter plays; Space pauses; playback advances to the next track.
 - Multi-select rows (`Shift` / `Cmd` on macOS, `Ctrl` on Linux), delete removes
   them from the playlist without touching the files on disk.
+- Export the playlist as a portable M3U, or copy its files into a folder, from
+  the File menu.
 - Five-band equalizer (±6 dB) with a smooth response curve.
 - Theme follows the current cover: dark covers get the dark palette, light
   covers get the light one.

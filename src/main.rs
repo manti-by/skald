@@ -8,8 +8,9 @@ mod settings;
 mod ui;
 
 use crate::actions::{
-    About, AddFiles, AddFolder, MoveSelectedDown, MoveSelectedUp, PlayPause, PlaySelected, Quit,
-    RemoveSelected, SelectNext, SelectPrevious, ToggleEqualizer,
+    About, AddFiles, AddFolder, CopyPlaylistFiles, ExportPlaylist, MoveSelectedDown,
+    MoveSelectedUp, PlayPause, PlaySelected, Quit, RemoveSelected, SelectNext, SelectPrevious,
+    ToggleEqualizer,
 };
 use crate::app::SkaldApp;
 use crate::settings::Settings;
@@ -119,6 +120,9 @@ fn menus() -> Vec<Menu> {
             items: vec![
                 MenuItem::action("Add Folder…", AddFolder),
                 MenuItem::action("Add Files…", AddFiles),
+                MenuItem::separator(),
+                MenuItem::action("Export Playlist as M3U…", ExportPlaylist),
+                MenuItem::action("Copy Playlist Files to Folder…", CopyPlaylistFiles),
             ],
         },
         Menu {

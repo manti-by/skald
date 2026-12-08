@@ -38,7 +38,7 @@ created on first run.
 | `src/app.rs` | `SkaldApp`, the root view. Owns the playlist, player handle, overlays and persisted state. |
 | `src/actions.rs` | GPUI actions and their key bindings. |
 | `src/ui/` | One module per region of the design frame: `shell`, `track_list`, `sidebar`, `now_playing`, `eq_overlay`, `about_overlay`, `add_overlay`, `titlebar`, `theme`. |
-| `src/library/` | Playlist model, recursive directory scan, tag and cover extraction. |
+| `src/library/` | Playlist model, recursive directory scan, tag and cover extraction, playlist export. |
 | `src/player/` | `engine` (cpal output and commands), `decoder` (symphonia), `dsp` (biquad EQ and FFT taps), `spectrum` (waterfall buffer). |
 | `src/settings/` | Paths, JSON schemas, first-run creation and atomic writes. |
 | `assets/fonts/` | Bundled Roboto — Regular, Medium and SemiBold static instances (SIL Open Font License). GPUI needs a font it can load on both platforms. |
@@ -58,6 +58,8 @@ created on first run.
 - Decoding happens on the player thread, not the UI thread. Scanning a folder
   happens on a background executor task and reports back in batches.
 - Playlist removal only edits the playlist. Never touch the file on disk.
+- Exporting never overwrites a file in the destination: a copy whose name is
+  taken becomes `name (2).ext`.
 - Every module that can be tested in isolation carries a `#[cfg(test)] mod
   tests` block. Keep tests free of audio devices, network and real sleeps.
 - Files in `~/.config/skald` are written through a temp file plus rename, so an

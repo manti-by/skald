@@ -1,8 +1,11 @@
-//! Playlist model, directory scanning and tag/cover extraction.
+//! Playlist model, directory scanning, tag/cover extraction and playlist
+//! export.
 //!
 //! Tags, duration and stream information are read with symphonia when a file
 //! is added. Cover art is decoded lazily when a track becomes current, so a
 //! large library does not pay for thousands of 1400x1400 JPEGs at once.
+
+pub mod export;
 
 use anyhow::{Context as _, Result};
 use image::{RgbaImage, imageops};
