@@ -23,8 +23,8 @@ use crate::ui::theme::{
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, FocusHandle, MouseButton, Pixels, Render, RenderImage,
-    ScrollDelta, Window, div,
+    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, Pixels, Render, RenderImage,
+    ScrollDelta, SharedString, Window, div,
 };
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -43,6 +43,12 @@ pub enum Overlay {
 pub enum Slider {
     Volume,
     Progress,
+}
+
+/// What a track row carries while it is dragged inside the list.
+pub struct RowDrag {
+    pub index: usize,
+    pub label: SharedString,
 }
 
 pub struct SkaldApp {
@@ -68,6 +74,8 @@ pub struct SkaldApp {
     pub(crate) slider_edit_text: String,
     pub(crate) slider_edit_fresh: bool,
     pub(crate) eq_drag: Option<usize>,
+    pub(crate) drop_slot: Option<usize>,
+    pending_collapse: Option<usize>,
     pub(crate) loading: usize,
     pub(crate) settings_dirty: bool,
     pub(crate) state_dirty: bool,
@@ -123,6 +131,8 @@ impl SkaldApp {
             slider_edit_text: String::new(),
             slider_edit_fresh: false,
             eq_drag: None,
+            drop_slot: None,
+            pending_collapse: None,
             loading: 0,
             settings_dirty: false,
             state_dirty: false,
@@ -205,14 +215,30 @@ impl SkaldApp {
             if !self.selected.insert(index) {
                 self.selected.remove(&index);
             }
+            self.pending_collapse = None;
+        } else if self.selected.len() > 1 && self.selected.contains(&index) {
+            // Keep the block together so a drag can carry all of it; a plain
+            // click collapses it again on release.
+            self.pending_collapse = Some(index);
         } else {
             self.selected.clear();
             self.selected.insert(index);
+            self.pending_collapse = None;
         }
         if click_count >= 2 {
             self.play_index(index, 0.0, cx);
         }
         cx.notify();
+    }
+
+    /// Collapses a multi-row selection that was held together for a drag when
+    /// the press turned out to be a plain click.
+    pub(crate) fn collapse_selection(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.pending_collapse.take() == Some(index) {
+            self.selected.clear();
+            self.selected.insert(index);
+            cx.notify();
+        }
     }
 
     pub(crate) fn scroll_by(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
@@ -348,7 +374,55 @@ impl SkaldApp {
         self.selected = old_selection.iter().map(|row| moved_to[*row]).collect();
         self.current = self.current.map(|row| moved_to[row]);
 
+        // `Alt+Up`/`Alt+Down` repeat at the key rate, so this path only marks
+        // the state dirty; the tick flushes it once the keys settle.
         self.state_dirty = true;
+        cx.notify();
+    }
+
+    /// Moves the dragged row, or the whole selection when the dragged row is
+    /// part of it, to `slot`. `slot` counts rows in the current playlist: zero
+    /// is the top and `tracks.len()` the end.
+    pub(crate) fn drop_rows(&mut self, dragged: usize, slot: usize, cx: &mut Context<Self>) {
+        let count = self.tracks.len();
+        if dragged >= count {
+            return;
+        }
+        let moving: HashSet<usize> = if self.selected.contains(&dragged) {
+            self.selected
+                .iter()
+                .copied()
+                .filter(|index| *index < count)
+                .collect()
+        } else {
+            HashSet::from([dragged])
+        };
+
+        let order: Vec<usize> = (0..count).collect();
+        let new_order = reorder_order(&order, &moving, slot);
+        if new_order.iter().enumerate().all(|(step, row)| *row == step) {
+            return; // dropped back where it started, nothing to write
+        }
+
+        // `new_order[step]` is the row that ends up at `step`; invert it so each
+        // tracked row can be told where it went.
+        let mut moved_to = vec![usize::MAX; count];
+        for (step, row) in new_order.iter().enumerate() {
+            moved_to[*row] = step;
+        }
+
+        let old_tracks = self.tracks.clone();
+        self.tracks = new_order
+            .iter()
+            .map(|row| old_tracks[*row].clone())
+            .collect();
+        self.selected = moving.iter().map(|row| moved_to[*row]).collect();
+        self.current = self.current.map(|row| moved_to[row]);
+        // Dropping in the strip below the last visible row lands the block just
+        // past the fold; reveal it instead of letting it disappear.
+        self.scroll = scroll_to_show(self.scroll, count, first_moved(&new_order, &moving));
+        self.drop_slot = None;
+        self.save_state();
         cx.notify();
     }
 
@@ -819,7 +893,7 @@ impl SkaldApp {
                     this.set_current(0, cx);
                 }
                 if restoring || !this.tracks.is_empty() {
-                    this.state_dirty = true;
+                    this.save_state();
                 }
                 cx.notify();
             });
@@ -906,6 +980,15 @@ impl SkaldApp {
         }
     }
 
+    /// Writes the playlist right away, so a one-shot edit survives even if the
+    /// process goes away before the next periodic flush. Only drops and imports
+    /// call this: a serialise plus fsync per key repeat would stall the UI
+    /// thread, so reorders and removals stay on the dirty flag.
+    fn save_state(&mut self) {
+        self.persist_state();
+        self.state_dirty = false;
+    }
+
     /// Called from the window's close callback: keep the frame the user left.
     pub(crate) fn remember_window(&mut self, bounds: Bounds<Pixels>) {
         self.settings.window = Some(WindowState::new(
@@ -974,6 +1057,11 @@ impl SkaldApp {
 
     fn tick(&mut self, cx: &mut Context<Self>) {
         let mut dirty = false;
+        // A drag that ended outside the list never reaches the drop handler.
+        if self.drop_slot.is_some() && !cx.has_active_drag() {
+            self.drop_slot = None;
+            dirty = true;
+        }
         let mut events = Vec::new();
         let mut interval = 1.0 / 43.0;
         let now = Instant::now();
@@ -1133,40 +1221,15 @@ impl Render for SkaldApp {
                 cx.listener(|this, _: &About, _, cx| this.toggle_overlay(Overlay::About, cx)),
             )
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| this.close_overlay(cx)))
-            .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.toggle_playback(cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &PlaySelected, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.play_selected(cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.remove_selected(cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.select_relative(-1, cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.select_relative(1, cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &MoveSelectedUp, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.move_selected(-1, cx)
-                }
-            }))
-            .on_action(cx.listener(|this, _: &MoveSelectedDown, _, cx| {
-                if !this.shortcuts_blocked() {
-                    this.move_selected(1, cx)
-                }
+            .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_playback(cx)))
+            .on_action(cx.listener(|this, _: &PlaySelected, _, cx| this.play_selected(cx)))
+            .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| this.remove_selected(cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_relative(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_relative(1, cx)))
+            .on_action(cx.listener(|this, _: &MoveSelectedUp, _, cx| this.move_selected(-1, cx)))
+            .on_action(cx.listener(|this, _: &MoveSelectedDown, _, cx| this.move_selected(1, cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.import_paths(paths.paths().to_vec(), None, cx);
             }))
             .on_action(|_: &crate::actions::Quit, _, cx| cx.quit());
 
@@ -1205,6 +1268,35 @@ fn move_selected_order(order: &mut [usize], selected: &HashSet<usize>, delta: i3
             }
         }
     }
+}
+
+/// Rebuilds `order` with every row in `moving` moved together to `slot`,
+/// keeping the moving rows' own order and the order of the rows around them.
+/// `slot` counts rows in the current playlist: zero is the top, `order.len()`
+/// the end.
+fn reorder_order(order: &[usize], moving: &HashSet<usize>, slot: usize) -> Vec<usize> {
+    let mut kept: Vec<usize> = order
+        .iter()
+        .copied()
+        .filter(|row| !moving.contains(row))
+        .collect();
+    let at = order
+        .iter()
+        .take(slot.min(order.len()))
+        .filter(|row| !moving.contains(*row))
+        .count();
+    let moved = order.iter().copied().filter(|row| moving.contains(row));
+    kept.splice(at..at, moved);
+    kept
+}
+
+/// The step where the moved block starts in `new_order`, so the list can be
+/// scrolled to reveal it after a drop.
+fn first_moved(new_order: &[usize], moving: &HashSet<usize>) -> usize {
+    new_order
+        .iter()
+        .position(|row| moving.contains(row))
+        .unwrap_or(0)
 }
 
 fn path_key(path: &Path) -> PathBuf {
@@ -1248,5 +1340,45 @@ mod tests {
         assert_eq!(run(-1, &[0, 2], 4), vec![0, 2, 1, 3]);
         assert_eq!(run(1, &[4], 5), vec![0, 1, 2, 3, 4]);
         assert_eq!(run(-1, &[0], 3), vec![0, 1, 2]);
+    }
+
+    /// The playlist as a result of dropping the selection on `slot`.
+    fn drop_at(slot: usize, selected: &[usize], count: usize) -> Vec<usize> {
+        let order: Vec<usize> = (0..count).collect();
+        reorder_order(&order, &selection(selected), slot)
+    }
+
+    #[test]
+    fn a_dropped_row_lands_at_the_slot() {
+        assert_eq!(drop_at(0, &[3], 6), vec![3, 0, 1, 2, 4, 5]);
+        assert_eq!(drop_at(2, &[4], 6), vec![0, 1, 4, 2, 3, 5]);
+        assert_eq!(drop_at(6, &[0], 6), vec![1, 2, 3, 4, 5, 0]);
+    }
+
+    #[test]
+    fn a_dropped_block_keeps_its_order() {
+        assert_eq!(drop_at(0, &[2, 3], 5), vec![2, 3, 0, 1, 4]);
+        assert_eq!(drop_at(5, &[1, 2], 5), vec![0, 3, 4, 1, 2]);
+    }
+
+    #[test]
+    fn a_slot_past_the_end_clamps_to_the_end() {
+        assert_eq!(drop_at(99, &[1], 4), vec![0, 2, 3, 1]);
+    }
+
+    #[test]
+    fn dropping_a_block_back_in_place_changes_nothing() {
+        assert_eq!(drop_at(1, &[1, 2], 5), vec![0, 1, 2, 3, 4]);
+        assert_eq!(drop_at(0, &[0], 3), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn the_reveal_targets_the_first_moved_row() {
+        let order = drop_at(0, &[3], 6);
+        assert_eq!(first_moved(&order, &selection(&[3])), 0);
+        let order = drop_at(2, &[4], 6);
+        assert_eq!(first_moved(&order, &selection(&[4])), 2);
+        let order = drop_at(6, &[0], 6);
+        assert_eq!(first_moved(&order, &selection(&[0])), 5);
     }
 }
