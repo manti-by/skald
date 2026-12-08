@@ -20,6 +20,9 @@ Shortcuts, the state format and the supported formats. Installation is in
 | Remove the selection from the playlist | `Delete` / `Backspace` | `Delete` / `Backspace` |
 | Seek | click or drag the progress bar | click or drag the progress bar |
 | Volume | click or drag the volume bar | click or drag the volume bar |
+| Move keyboard focus between the volume and seek bars | `Tab` | `Tab` |
+| Nudge a focused bar | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` |
+| Type an exact value | click the percentage or the elapsed time, then `Enter` | click the percentage or the elapsed time, then `Enter` |
 | Close the equalizer or About | `Esc` or click outside | `Esc` or click outside |
 | Quit | `Cmd+Q` | `Ctrl+Q` |
 

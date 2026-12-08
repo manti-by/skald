@@ -190,6 +190,13 @@ mod tests {
         assert_eq!(palette_for(Some(LIGHT_THRESHOLD)).text, light().text);
     }
 
+    /// The slider thumb is drawn in `text`, so it must never be translucent.
+    #[test]
+    fn slider_thumb_colour_is_opaque() {
+        assert_eq!(dark().text.a, 1.0);
+        assert_eq!(light().text.a, 1.0);
+    }
+
     #[test]
     fn gain_mapping_round_trips() {
         for gain in [-6.0, -2.5, 0.0, 3.0, 6.0] {

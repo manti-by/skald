@@ -9,19 +9,23 @@ use crate::actions::{
     MoveSelectedUp, PlayPause, PlaySelected, RemoveSelected, SelectNext, SelectPrevious,
     ToggleEqualizer,
 };
-use crate::library::{self, Track};
+use crate::library::{self, Track, format_clock};
 use crate::player::{Event, Player};
 use crate::settings::{self, PlayerState, Settings, WindowState};
 use crate::ui::eq_overlay::gain_at_window_y;
-use crate::ui::now_playing::{VOLUME_WIDTH, main_x, volume_x};
+use crate::ui::now_playing::{
+    CLOCK_EDIT_MAX, SEEK_PAGE, SEEK_STEP, Step, VOLUME_EDIT_MAX, VOLUME_PAGE, VOLUME_STEP,
+    VOLUME_WIDTH, apply_step, edit_text, fraction_at, main_x, parse_clock, parse_volume_percent,
+    step_for_key, volume_x,
+};
 use crate::ui::shell::{self, SPECTRUM_COLUMNS};
 use crate::ui::theme::{
     FONT_FAMILY, Palette, ROW_HEIGHT, VISIBLE_ROWS, palette_for, scroll_to_show,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, Pixels, Render, RenderImage,
-    ScrollDelta, SharedString, Window, div,
+    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, MouseButton, Pixels, Render,
+    RenderImage, ScrollDelta, SharedString, Window, div,
 };
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -35,9 +39,9 @@ pub enum Overlay {
     About,
 }
 
-/// Which horizontal bar is being dragged.
+/// Which horizontal slider is hovered, focused, edited or dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Drag {
+pub enum Slider {
     Volume,
     Progress,
 }
@@ -64,7 +68,12 @@ pub struct SkaldApp {
     pub(crate) spectrum_image: Option<Arc<RenderImage>>,
     pub(crate) luminance: Option<f32>,
     pub(crate) overlay: Option<Overlay>,
-    pub(crate) drag: Option<Drag>,
+    pub(crate) drag: Option<Slider>,
+    pub(crate) slider_hover: Option<Slider>,
+    pub(crate) slider_focus: Option<Slider>,
+    pub(crate) slider_edit: Option<Slider>,
+    pub(crate) slider_edit_text: String,
+    pub(crate) slider_edit_fresh: bool,
     pub(crate) eq_drag: Option<usize>,
     pub(crate) drop_slot: Option<usize>,
     pending_collapse: Option<usize>,
@@ -117,6 +126,11 @@ impl SkaldApp {
             luminance: None,
             overlay: None,
             drag: None,
+            slider_hover: None,
+            slider_focus: None,
+            slider_edit: None,
+            slider_edit_text: String::new(),
+            slider_edit_fresh: false,
             eq_drag: None,
             drop_slot: None,
             pending_collapse: None,
@@ -510,25 +524,51 @@ impl SkaldApp {
         cx.notify();
     }
 
-    pub(crate) fn set_volume_at(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
-        let left = volume_x(f32::from(window.viewport_size().width));
-        let fraction = ((f32::from(x) - left) / VOLUME_WIDTH).clamp(0.0, 1.0);
-        self.settings.volume = fraction;
+    // ---------------------------------------------------------------- sliders
+
+    /// Whether the halo and the live value chip show for `slider`.
+    pub(crate) fn slider_active(&self, slider: Slider) -> bool {
+        self.slider_hover == Some(slider)
+            || self.slider_focus == Some(slider)
+            || self.drag == Some(slider)
+    }
+
+    pub(crate) fn set_slider_hover(
+        &mut self,
+        slider: Slider,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next = if hovered {
+            Some(slider)
+        } else if self.slider_hover == Some(slider) {
+            None
+        } else {
+            self.slider_hover
+        };
+        if next != self.slider_hover {
+            self.slider_hover = next;
+            cx.notify();
+        }
+    }
+
+    /// Sets the level of `slider` from a window x, shared by drag, keyboard and
+    /// typed values.
+    pub(crate) fn set_volume_fraction(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        self.settings.volume = fraction.clamp(settings::MIN_VOLUME, settings::MAX_VOLUME);
         if let Some(player) = &self.player {
-            player.set_volume(fraction);
+            player.set_volume(self.settings.volume);
         }
         self.settings_dirty = true;
         cx.notify();
     }
 
-    pub(crate) fn seek_at(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn seek_to_seconds(&mut self, seconds: f64, cx: &mut Context<Self>) {
         let duration = self.duration();
         if duration <= 0.0 {
             return;
         }
-        let (left, width) = main_x(f32::from(window.viewport_size().width));
-        let fraction = ((f32::from(x) - left) / (width - 2.0)).clamp(0.0, 1.0) as f64;
-        self.position = fraction * duration;
+        self.position = seconds.clamp(0.0, duration);
         self.clear_spectrum(cx);
         if self.loaded
             && let Some(player) = &self.player
@@ -539,8 +579,215 @@ impl SkaldApp {
         cx.notify();
     }
 
+    pub(crate) fn set_volume_at(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let left = volume_x(f32::from(window.viewport_size().width));
+        let fraction = fraction_at(f32::from(x), left, VOLUME_WIDTH);
+        self.set_volume_fraction(fraction, cx);
+    }
+
+    pub(crate) fn seek_at(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let duration = self.duration();
+        if duration <= 0.0 {
+            return;
+        }
+        let (left, width) = main_x(f32::from(window.viewport_size().width));
+        let fraction = f64::from(fraction_at(f32::from(x), left, width - 2.0));
+        self.seek_to_seconds(fraction * duration, cx);
+    }
+
+    /// Click-to-jump and drag start in one motion.
+    pub(crate) fn begin_slider_drag(
+        &mut self,
+        slider: Slider,
+        x: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_slider_edit(cx);
+        self.slider_focus = Some(slider);
+        self.drag = Some(slider);
+        self.slide_to(slider, x, window, cx);
+        cx.notify();
+    }
+
+    /// Follows the cursor during a drag. The window-level listener calls this
+    /// from anywhere in the window, so the drag never breaks at the bar's edge.
+    pub(crate) fn drag_slider_to(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        if let Some(slider) = self.drag {
+            self.slide_to(slider, x, window, cx);
+        }
+    }
+
+    fn slide_to(&mut self, slider: Slider, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        match slider {
+            Slider::Volume => self.set_volume_at(x, window, cx),
+            Slider::Progress => self.seek_at(x, window, cx),
+        }
+    }
+
+    pub(crate) fn end_slider_drag(&mut self, cx: &mut Context<Self>) {
+        match self.drag.take() {
+            Some(Slider::Volume) => {
+                self.settings_dirty = true;
+                cx.notify();
+            }
+            Some(Slider::Progress) => {
+                self.save_position();
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn focus_next_slider(&mut self, cx: &mut Context<Self>) {
+        self.slider_focus = match self.slider_focus {
+            None => Some(Slider::Volume),
+            Some(Slider::Volume) => Some(Slider::Progress),
+            Some(Slider::Progress) => None,
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn nudge_slider(&mut self, slider: Slider, step: Step, cx: &mut Context<Self>) {
+        match slider {
+            Slider::Volume => {
+                let volume = apply_step(
+                    f64::from(self.settings.volume),
+                    f64::from(settings::MIN_VOLUME),
+                    f64::from(settings::MAX_VOLUME),
+                    step,
+                    f64::from(VOLUME_STEP),
+                    f64::from(VOLUME_PAGE),
+                );
+                self.set_volume_fraction(volume as f32, cx);
+            }
+            Slider::Progress => {
+                let position = apply_step(
+                    self.position,
+                    0.0,
+                    self.duration(),
+                    step,
+                    SEEK_STEP,
+                    SEEK_PAGE,
+                );
+                self.seek_to_seconds(position, cx);
+            }
+        }
+    }
+
+    pub(crate) fn begin_slider_edit(&mut self, slider: Slider, cx: &mut Context<Self>) {
+        self.drag = None;
+        self.slider_focus = Some(slider);
+        self.slider_edit = Some(slider);
+        self.slider_edit_fresh = true;
+        self.slider_edit_text = match slider {
+            Slider::Volume => (self.settings.volume.clamp(0.0, 1.0) * 100.0)
+                .round()
+                .to_string(),
+            Slider::Progress => format_clock(self.position),
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn commit_slider_edit(&mut self, cx: &mut Context<Self>) {
+        let Some(slider) = self.slider_edit.take() else {
+            return;
+        };
+        let fresh = std::mem::take(&mut self.slider_edit_fresh);
+        let text = std::mem::take(&mut self.slider_edit_text);
+        // Opening a field and clicking away without typing must not round the
+        // current value off the seeded text.
+        if fresh {
+            cx.notify();
+            return;
+        }
+        match slider {
+            Slider::Volume => {
+                if let Some(fraction) = parse_volume_percent(&text) {
+                    self.set_volume_fraction(fraction, cx);
+                }
+            }
+            Slider::Progress => {
+                if let Some(seconds) = parse_clock(&text) {
+                    self.seek_to_seconds(seconds, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_slider_edit(&mut self, cx: &mut Context<Self>) {
+        if self.slider_edit.take().is_some() {
+            self.slider_edit_text.clear();
+            self.slider_edit_fresh = false;
+            cx.notify();
+        }
+    }
+
+    /// Typing into a value field, stepping a focused slider, and Tab between the
+    /// two. Bindings resolve before key listeners, so the action handlers above
+    /// step aside while a field is being edited.
+    pub(crate) fn handle_slider_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+
+        if key == "tab" {
+            self.commit_slider_edit(cx);
+            self.focus_next_slider(cx);
+            return;
+        }
+
+        if let Some(slider) = self.slider_edit {
+            if modifiers.control || modifiers.platform || modifiers.alt {
+                return;
+            }
+            match key {
+                "enter" => self.commit_slider_edit(cx),
+                "escape" => self.cancel_slider_edit(cx),
+                _ => {
+                    let allow_colon = slider == Slider::Progress;
+                    let max_len = if allow_colon {
+                        CLOCK_EDIT_MAX
+                    } else {
+                        VOLUME_EDIT_MAX
+                    };
+                    let replacing = self.slider_edit_fresh && key != "backspace" && key != "delete";
+                    let base = if replacing {
+                        String::new()
+                    } else {
+                        self.slider_edit_text.clone()
+                    };
+                    if let Some(text) = edit_text(&base, key, max_len, allow_colon) {
+                        self.slider_edit_fresh = false;
+                        self.slider_edit_text = text;
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
+
+        if let Some(slider) = self.slider_focus {
+            if key == "escape" {
+                self.slider_focus = None;
+                cx.notify();
+                return;
+            }
+            if let Some(step) = step_for_key(key) {
+                self.nudge_slider(slider, step, cx);
+            }
+        }
+    }
+
     pub(crate) fn save_position(&mut self) {
         self.state_dirty = true;
+    }
+
+    /// True while a value field is being typed into. Key bindings resolve before
+    /// the field's key listener, so playlist and playback shortcuts check this
+    /// and step aside, otherwise Backspace would delete rows mid-edit.
+    pub(crate) fn shortcuts_blocked(&self) -> bool {
+        self.slider_edit.is_some()
     }
 
     pub(crate) fn set_eq_gain_at(
@@ -929,7 +1176,7 @@ impl SkaldApp {
         self.last_tick = now;
 
         if let Some(player) = &self.player {
-            if self.drag != Some(Drag::Progress) && self.loaded {
+            if self.drag != Some(Slider::Progress) && self.loaded {
                 let position = player.position_seconds();
                 if (position - self.position).abs() > 0.0005 {
                     self.position = position;
@@ -1050,6 +1297,28 @@ impl Render for SkaldApp {
             .track_focus(&self.focus)
             .child(shell::backdrop(self.background.clone(), palette))
             .child(shell::stage(sidebar, main))
+            .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+                this.commit_slider_edit(cx);
+                if this.slider_focus.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                    this.drag_slider_to(event.position.x, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_slider_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.end_slider_drag(cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                this.handle_slider_key(event, cx)
+            }))
             .on_action(cx.listener(|this, _: &AddFolder, _, cx| this.add_folder(cx)))
             .on_action(cx.listener(|this, _: &AddFiles, _, cx| this.add_files(cx)))
             .on_action(cx.listener(|this, _: &ExportPlaylist, _, cx| this.export_playlist(cx)))
@@ -1063,13 +1332,41 @@ impl Render for SkaldApp {
                 cx.listener(|this, _: &About, _, cx| this.toggle_overlay(Overlay::About, cx)),
             )
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| this.close_overlay(cx)))
-            .on_action(cx.listener(|this, _: &PlayPause, _, cx| this.toggle_playback(cx)))
-            .on_action(cx.listener(|this, _: &PlaySelected, _, cx| this.play_selected(cx)))
-            .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| this.remove_selected(cx)))
-            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.select_relative(-1, cx)))
-            .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.select_relative(1, cx)))
-            .on_action(cx.listener(|this, _: &MoveSelectedUp, _, cx| this.move_selected(-1, cx)))
-            .on_action(cx.listener(|this, _: &MoveSelectedDown, _, cx| this.move_selected(1, cx)))
+            .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.toggle_playback(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PlaySelected, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.play_selected(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.remove_selected(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.select_relative(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectNext, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.select_relative(1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveSelectedUp, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.move_selected(-1, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &MoveSelectedDown, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.move_selected(1, cx)
+                }
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.import_paths(paths.paths().to_vec(), None, cx);
             }))
