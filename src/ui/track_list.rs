@@ -1,12 +1,15 @@
 //! The one flat track list, its header and the custom scrollbar.
 
-use crate::app::SkaldApp;
+use crate::app::{RowDrag, SkaldApp};
 use crate::ui::theme::{
     COL_ALBUM, COL_ARTIST, COL_DURATION, COL_INDEX, COL_TITLE, LIST_INSET, PANEL_HEIGHT,
     ROW_HEIGHT, SCROLLBAR_THUMB_HEIGHT, SCROLLBAR_TOP, SCROLLBAR_WIDTH, VISIBLE_ROWS, fade,
 };
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, MouseButton, SharedString, div, px};
+use gpui::{
+    AnyElement, Context, DragMoveEvent, FontWeight, MouseButton, Rgba, SharedString, Window, div,
+    px,
+};
 
 impl SkaldApp {
     pub(crate) fn render_track_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -24,6 +27,25 @@ impl SkaldApp {
             .flex_col()
             .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
                 this.scroll_by(event.delta, cx);
+            }))
+            .on_drag_move::<RowDrag>(cx.listener(|this, event: &DragMoveEvent<RowDrag>, _, cx| {
+                let over_panel = event.bounds.contains(&event.event.position);
+                let slot = over_panel.then(|| {
+                    drop_slot(
+                        f32::from(event.event.position.y),
+                        f32::from(event.bounds.origin.y),
+                        this.scroll,
+                        this.tracks.len(),
+                    )
+                });
+                if this.drop_slot != slot {
+                    this.drop_slot = slot;
+                    cx.notify();
+                }
+            }))
+            .on_drop::<RowDrag>(cx.listener(|this, drag: &RowDrag, _, cx| {
+                let slot = this.drop_slot.take().unwrap_or(drag.index);
+                this.drop_rows(drag.index, slot, cx);
             }));
 
         panel = panel.child(
@@ -66,6 +88,20 @@ impl SkaldApp {
             }
         }
 
+        if let Some(slot) = self.drop_slot
+            && (self.scroll..=self.scroll + VISIBLE_ROWS).contains(&slot)
+        {
+            panel = panel.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(ROW_HEIGHT + (slot - self.scroll) as f32 * ROW_HEIGHT))
+                    .h(px(1.))
+                    .bg(palette.muted),
+            );
+        }
+
         if self.tracks.len() > VISIBLE_ROWS {
             panel = panel.child(self.scrollbar());
         }
@@ -78,6 +114,7 @@ impl SkaldApp {
         let track = &self.tracks[index];
         let selected = self.selected.contains(&index);
         let current = self.current == Some(index);
+        let label = SharedString::from(track.title.clone());
 
         let mut row = div()
             .id(SharedString::from(format!("row-{index}")))
@@ -93,13 +130,27 @@ impl SkaldApp {
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     this.click_row(index, event.modifiers, event.click_count, cx);
                 }),
-            );
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.collapse_selection(index, cx);
+            }));
 
         if selected || current {
             row = row.bg(palette.selected);
         } else {
             row = row.hover(|style| style.bg(palette.hover));
         }
+
+        row = row.on_drag(
+            RowDrag { index, label },
+            move |drag, _offset, _window, cx| {
+                cx.new(|_| RowDragPreview {
+                    label: drag.label.clone(),
+                    text: palette.text,
+                    card: palette.card,
+                })
+            },
+        );
 
         row.child(text_cell((index + 1).to_string(), COL_INDEX))
             .child(text_cell(track.display_artist().to_string(), COL_ARTIST))
@@ -170,4 +221,84 @@ fn text_cell(value: String, width: f32) -> AnyElement {
         .truncate()
         .child(value)
         .into_any_element()
+}
+
+/// The ghost row that follows the pointer while a track is dragged.
+struct RowDragPreview {
+    label: SharedString,
+    text: Rgba,
+    card: Rgba,
+}
+
+impl Render for RowDragPreview {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(COL_ARTIST + COL_TITLE))
+            .px(px(LIST_INSET))
+            .py(px(6.))
+            .rounded(px(3.))
+            .truncate()
+            .bg(self.card)
+            .text_size(px(13.))
+            .text_color(self.text)
+            .child(self.label.clone())
+    }
+}
+
+/// Insertion slot for a pointer at window-space `y` over a panel whose top edge
+/// is `panel_top`. The header and the blank strip below the last visible row
+/// both stay inside the window, so the slot always names a row the user can
+/// see: zero is the top of the playlist, `count` the end.
+fn drop_slot(y: f32, panel_top: f32, scroll: usize, count: usize) -> usize {
+    let rows = (y - panel_top - ROW_HEIGHT) / ROW_HEIGHT;
+    let slot = (scroll as f32 + rows).round();
+    let last_visible = (scroll + VISIBLE_ROWS).min(count);
+    slot.clamp(scroll as f32, last_visible as f32) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOP: f32 = 100.0;
+
+    #[test]
+    fn the_header_and_the_top_half_insert_above_the_first_row() {
+        assert_eq!(drop_slot(TOP + 4.0, TOP, 0, 10), 0);
+        assert_eq!(
+            drop_slot(TOP + ROW_HEIGHT + ROW_HEIGHT / 3.0, TOP, 0, 10),
+            0
+        );
+    }
+
+    #[test]
+    fn the_bottom_half_of_a_row_inserts_after_it() {
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 1.8, TOP, 0, 10), 1);
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 2.8, TOP, 0, 10), 2);
+    }
+
+    #[test]
+    fn a_scrolled_list_offsets_the_slot() {
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 1.8, TOP, 5, 30), 6);
+    }
+
+    #[test]
+    fn the_slot_stops_at_the_end_of_the_playlist() {
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 12.0, TOP, 0, 4), 4);
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 40.0, TOP, 20, 30), 30);
+    }
+
+    #[test]
+    fn an_empty_playlist_has_a_single_slot() {
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 3.0, TOP, 0, 0), 0);
+    }
+
+    #[test]
+    fn the_header_and_the_blank_strip_stay_inside_the_window() {
+        // Scrolled down, the header still means the top of the visible window.
+        assert_eq!(drop_slot(TOP + 4.0, TOP, 5, 30), 5);
+        // The 37px strip below the tenth row is the end of the viewport, not
+        // an eleventh slot the hairline cannot show.
+        assert_eq!(drop_slot(TOP + ROW_HEIGHT * 11.5, TOP, 0, 30), 10);
+    }
 }
