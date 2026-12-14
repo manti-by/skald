@@ -447,8 +447,8 @@ fn cap_luminance(mut image: RgbaImage, max: f32) -> RgbaImage {
     }
     let scale = max / brightest;
     for pixel in image.pixels_mut() {
-        for channel in 0..3 {
-            pixel.0[channel] = (f32::from(pixel.0[channel]) * scale).round() as u8;
+        for channel in pixel.0.iter_mut().take(3) {
+            *channel = (f32::from(*channel) * scale).round() as u8;
         }
     }
     image
