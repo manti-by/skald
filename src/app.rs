@@ -6,7 +6,7 @@
 
 use crate::actions::{
     About, AddFiles, AddFolder, CloseOverlay, CopyPlaylistFiles, ExportPlaylist, MoveSelectedDown,
-    MoveSelectedUp, PlayPause, PlaySelected, RemoveSelected, SelectNext, SelectPrevious,
+    MoveSelectedUp, PlayPause, PlaySelected, RemoveSelected, SelectAll, SelectNext, SelectPrevious,
     ToggleEqualizer,
 };
 use crate::library::{self, Track, format_clock};
@@ -20,7 +20,7 @@ use crate::ui::now_playing::{
 };
 use crate::ui::shell::{self, SPECTRUM_COLUMNS};
 use crate::ui::theme::{
-    FONT_FAMILY, Palette, ROW_HEIGHT, VISIBLE_ROWS, palette_for, scroll_to_show,
+    FONT_FAMILY, Palette, ROW_HEIGHT, VISIBLE_ROWS, palette_for, scroll_to_show, wash_rgba,
 };
 use gpui::prelude::*;
 use gpui::{
@@ -281,6 +281,16 @@ impl SkaldApp {
         self.selected.clear();
         self.selected.insert(target);
         self.scroll = scroll_to_show(self.scroll, self.tracks.len(), target);
+        cx.notify();
+    }
+
+    /// Selects every row so the whole playlist can be removed or moved at once.
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        if self.tracks.is_empty() {
+            return;
+        }
+        self.selected = (0..self.tracks.len()).collect();
+        self.pending_collapse = None;
         cx.notify();
     }
 
@@ -1040,8 +1050,10 @@ impl SkaldApp {
                             cx.drop_image(old, None);
                         }
                         this.luminance = Some(cover.luminance);
+                        let palette = palette_for(Some(cover.luminance));
                         this.background = Some(shell::render_image(library::background_bitmap(
                             &cover.image,
+                            wash_rgba(palette.overlay),
                         )));
                         this.cover = Some(shell::render_image(cover.image));
                     }
@@ -1345,6 +1357,11 @@ impl Render for SkaldApp {
             .on_action(cx.listener(|this, _: &RemoveSelected, _, cx| {
                 if !this.shortcuts_blocked() {
                     this.remove_selected(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.select_all(cx)
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| {

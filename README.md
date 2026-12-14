@@ -2,8 +2,9 @@
 
 Skald is a small desktop music player in the spirit of Foobar2000: a blurred
 album-art backdrop, one flat track list, and no playlist tabs. It plays FLAC,
-WAV and MP3, reads embedded cover art, draws a live spectrogram, and keeps its
-state in `~/.config/skald`.
+WAV and MP3, reads embedded or folder cover art, draws a live spectrogram, and
+keeps its state in `~/.config/skald` (`$XDG_CONFIG_HOME/skald` on Linux when
+that is set).
 
 Built with Rust and [GPUI](https://gpui.rs), and runs on macOS and Ubuntu 24.04.
 
@@ -14,17 +15,25 @@ Built with Rust and [GPUI](https://gpui.rs), and runs on macOS and Ubuntu 24.04.
 - Album art sidebar with a live, scrolling spectrogram beneath it.
 - One track list with index, artist, title, album, duration and bitrate.
 - Double-click or Enter plays; Space pauses; playback advances to the next track.
-- Multi-select rows (`Shift` / `Cmd` on macOS, `Ctrl` on Linux), delete removes
-  them from the playlist without touching the files on disk.
+- Drag files or folders onto the window to add them (folders are scanned
+  recursively), and drag rows — or a whole selection — to reorder the list;
+  `Alt+Up` / `Alt+Down` moves the selected rows too.
+- Multi-select rows (`Shift`-click for a range, `Cmd`-click on macOS /
+  `Ctrl`-click on Linux to toggle one), select-every-row with `Cmd+A` /
+  `Ctrl+A`, and `Delete` / `Backspace` removes the selection from the playlist
+  without touching the files on disk.
 - Export the playlist as a portable M3U, or copy its files into a folder, from
   the File menu.
 - Five-band equalizer (±6 dB) with a smooth response curve.
+- Seek and volume bars with a hover value chip, keyboard control (`Tab` to
+  focus, arrow / `PageUp` / `PageDown` / `Home` / `End` to nudge) and values
+  you can click and type exactly.
 - Theme follows the current cover: dark covers get the dark palette, light
   covers get the light one.
 - Custom window controls: close, minimize and maximize in the top strip, which
   also drags the window.
-- Window position, volume, EQ gains, playlist and playback position survive a
-  restart.
+- Window position, volume, EQ gains, playlist (saved on every edit, so its
+  order survives) and playback position survive a restart.
 
 ## Installation
 
@@ -40,10 +49,12 @@ For building from source and the other installation options, see
 
 ## Usage
 
-Open a folder with `Cmd+O` (**File → Add Folder…**), or pick individual files
-with `Cmd+Shift+O` (**File → Add Files…**). Double-click a row or press `Enter`
-to play it, `Space` to pause, and `Delete` to take the selection out of the
-playlist. The equalizer lives under **View → Equalizer…** (`Cmd+E`).
+Add a folder with `Cmd+O` / `Ctrl+O` (**File → Add Folder…**) or individual
+files with `Cmd+Shift+O` / `Ctrl+Shift+O` (**File → Add Files…**), or drag
+files and folders straight onto the window. Double-click a row or press `Enter`
+to play it, `Space` to pause, and `Delete` / `Backspace` to take the selection
+out of the playlist. The equalizer lives under **View → Equalizer…**
+(`Cmd+E` / `Ctrl+E`).
 
 The complete shortcut table, supported formats and the on-disk state format are
 in [MORE.md](wiki/docs/MORE.md).

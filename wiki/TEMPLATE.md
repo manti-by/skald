@@ -1,7 +1,7 @@
 # <TITLE>
 
 Date: YYYY-MM-DD
-Ticket: MNT-XXX
+Ticket: MNT-XXX (or `none (<how the work was asked for>)`)
 
 ## Context
 
@@ -18,3 +18,8 @@ What was chosen and what was rejected, and why.
 ## Follow-ups
 
 Anything left open.
+
+## Verification
+
+Optional, when there is a check worth recording: commands run, tests added,
+screenshots sampled.

@@ -8,10 +8,24 @@ for conventions and [TEMPLATE.md](TEMPLATE.md) for the page template.
 
 _Newest first._
 
-- [MNT-339: Playlist manager](pages/2026-12-07-mnt-339-playlist-manager.md) — Implementation of MNT-339: Playlist manager (2026-12-07)
+- [Light track-list panel and translucent spectrogram](pages/2026-12-14-light-panel-and-spectrum-alpha.md)
+  — greyer light `panel` colour and 3% alpha on the spectrogram raster
+  (2026-12-14)
+- [Backdrop brightness cap and Select All](pages/2026-12-12-backdrop-cap-and-select-all.md)
+  — capped cover backdrop and `MOD+A` select-all (2026-12-12)
+- [Slider thumb colour](pages/2026-12-09-slider-thumb-colour.md) — a dedicated
+  grey `thumb` colour, never pure white or black, for both slider handles
+  (2026-12-09)
 - [MNT-339: Playlist manager](pages/2026-12-07-playlist-manager.md) — drag files
-  and folders onto the window, drag rows to reorder, and save `state.json` on
-  every playlist edit (2026-12-07)
+  and folders onto the window, drag rows to reorder, and save `state.json`
+  immediately for drops and imports (2026-12-07)
+- [CH-20: Saving the playlist](pages/2026-12-07-save-a-playlist.md) — two File
+  menu entries: a portable M3U export and a copy of the playlist's files
+  (2026-12-07)
+- [CH-21: Slider UX for volume and position](pages/2026-12-07-slider-ux.md) —
+  rebuilt both sliders around a 32px hit container, opaque thumb, hover halo,
+  live value chip, window-level drag, keyboard steps and editable values
+  (2026-12-07)
 - [MNT-242: Skald follow-ups — reordering and progress knobs](pages/2026-11-09-reordering-and-knobs.md)
   — round bar knobs and `Alt+Up` / `Alt+Down` row reordering (2026-11-09)
 - [MNT-242: Skald player](pages/2026-10-28-skald-player.md) — built the player
@@ -20,7 +34,26 @@ _Newest first._
 
 ## By topic
 
-- **Audio** — decoder, cpal output, biquad EQ, spectrum tap.
-- **UI** — design-frame geometry, theme derivation, overlays, playlist
-  interactions.
-- **Release** — CI, release assets, install script.
+### Playlist
+
+- [MNT-339: Playlist manager](pages/2026-12-07-playlist-manager.md)
+- [CH-20: Saving the playlist](pages/2026-12-07-save-a-playlist.md)
+- [MNT-242: Skald follow-ups — reordering and progress knobs](pages/2026-11-09-reordering-and-knobs.md)
+  (also slider knobs)
+- [Backdrop brightness cap and Select All](pages/2026-12-12-backdrop-cap-and-select-all.md)
+  (also backdrop)
+- [Light track-list panel and translucent spectrogram](pages/2026-12-14-light-panel-and-spectrum-alpha.md)
+  (also backdrop)
+
+### Sliders, theme and backdrop
+
+- [CH-21: Slider UX for volume and position](pages/2026-12-07-slider-ux.md)
+- [Slider thumb colour](pages/2026-12-09-slider-thumb-colour.md)
+- [MNT-242: Skald follow-ups — reordering and progress knobs](pages/2026-11-09-reordering-and-knobs.md)
+  (the original knob sizing)
+- [Backdrop brightness cap and Select All](pages/2026-12-12-backdrop-cap-and-select-all.md)
+- [Light track-list panel and translucent spectrogram](pages/2026-12-14-light-panel-and-spectrum-alpha.md)
+
+### Player foundation
+
+- [MNT-242: Skald player](pages/2026-10-28-skald-player.md)

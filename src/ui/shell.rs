@@ -15,16 +15,14 @@ use super::theme::Palette;
 pub const SPECTRUM_COLUMNS: usize = 350;
 
 /// Full-window album-art backdrop and the colour wash over it.
+///
+/// The wash is already baked into `background` by `library::background_bitmap`
+/// — that is where the brightness cap can see the final composite — so a cover
+/// path must not paint a second, uncapped tint on top. The placeholder path has
+/// no bitmap to bake into, so it keeps its gradient plus the palette overlay.
 pub fn backdrop(background: Option<Arc<RenderImage>>, palette: Palette) -> Div {
-    let art = match background {
-        Some(image) => img(image)
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        None => div()
+    let Some(image) = background else {
+        return div()
             .absolute()
             .top_0()
             .left_0()
@@ -34,23 +32,24 @@ pub fn backdrop(background: Option<Arc<RenderImage>>, palette: Palette) -> Div {
                 linear_color_stop(palette.placeholder_top, 0.0),
                 linear_color_stop(palette.placeholder_bottom, 1.0),
             ))
-            .into_any_element(),
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(palette.overlay),
+            );
     };
 
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .child(art)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .bg(palette.overlay),
-        )
+    div().absolute().top_0().left_0().size_full().child(
+        img(image)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .object_fit(ObjectFit::Cover),
+    )
 }
 
 /// Places the sidebar and the main column inside the design gutters.
@@ -86,6 +85,14 @@ pub fn render_image(mut image: RgbaImage) -> Arc<RenderImage> {
 /// Builds the 350x197 spectrogram from the waterfall history. Newest columns
 /// sit on the right; low frequencies sit on the bottom.
 pub fn spectrum_bitmap(history: &VecDeque<Vec<f32>>) -> Arc<RenderImage> {
+    render_image(spectrum_raster(history))
+}
+
+/// Opacity of the spectrogram raster, 248/255: the black background is about
+/// 3% transparent so a hint of the blurred cover shows through.
+pub const SPECTRUM_ALPHA: u8 = 0xF8;
+
+fn spectrum_raster(history: &VecDeque<Vec<f32>>) -> RgbaImage {
     const BLUR_RADIUS: usize = 1;
 
     let mut values = vec![0u8; SPECTRUM_COLUMNS * ROWS];
@@ -107,11 +114,10 @@ pub fn spectrum_bitmap(history: &VecDeque<Vec<f32>>) -> Arc<RenderImage> {
 
     let mut bytes = Vec::with_capacity(values.len() * 4);
     for value in values {
-        bytes.extend_from_slice(&[value, value, value, 255]);
+        bytes.extend_from_slice(&[value, value, value, SPECTRUM_ALPHA]);
     }
-    let image = RgbaImage::from_raw(SPECTRUM_COLUMNS as u32, ROWS as u32, bytes)
-        .expect("spectrum dimensions match the buffer");
-    render_image(image)
+    RgbaImage::from_raw(SPECTRUM_COLUMNS as u32, ROWS as u32, bytes)
+        .expect("spectrum dimensions match the buffer")
 }
 
 /// Separable box blur over the grayscale raster, clamping at the edges so the
@@ -146,4 +152,25 @@ fn box_blur(values: &[u8], radius: usize) -> Vec<u8> {
         }
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spectrogram_background_is_slightly_transparent() {
+        let mut history = VecDeque::new();
+        history.push_back(vec![0.0; ROWS]);
+        let image = spectrum_raster(&history);
+        assert_eq!(image.dimensions(), (SPECTRUM_COLUMNS as u32, ROWS as u32));
+        // Every pixel carries the same slight transparency, so the black
+        // background lets the backdrop through while the bars stay bright.
+        for pixel in image.pixels() {
+            assert_eq!(pixel[3], SPECTRUM_ALPHA);
+        }
+        assert!((0xF0..0xFF).contains(&SPECTRUM_ALPHA), "{SPECTRUM_ALPHA}");
+        let last = image.get_pixel(SPECTRUM_COLUMNS as u32 - 1, 0);
+        assert!(last[0] < 10, "fresh column should be dark, got {}", last[0]);
+    }
 }

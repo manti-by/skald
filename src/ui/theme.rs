@@ -75,9 +75,17 @@ pub struct Palette {
     pub hover: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
+    /// Secondary text drawn straight on the blurred backdrop (the now-playing
+    /// quality line, the volume percentage and the time labels). `muted` is
+    /// tuned for panels; on the capped grey backdrop of the light palette it
+    /// would be nearly invisible, so this one is darker there.
+    pub backdrop_muted: Rgba,
     pub scroll_track: Rgba,
     pub scroll_thumb: Rgba,
     pub bar_fill: Rgba,
+    /// Slider thumb: light grey on the dark palette, dark grey on the light
+    /// one, never pure white or black.
+    pub thumb: Rgba,
     pub eq_panel: Rgba,
     pub eq_track: Rgba,
     pub eq_thumb: Rgba,
@@ -100,6 +108,12 @@ pub fn palette_for(luminance: Option<f32>) -> Palette {
     }
 }
 
+/// A palette colour as 8-bit RGBA, for `library::background_bitmap` to
+/// composite into the backdrop before it caps the brightness.
+pub fn wash_rgba(color: Rgba) -> [u8; 4] {
+    [color.r, color.g, color.b, color.a].map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
 pub fn dark() -> Palette {
     Palette {
         overlay: gpui::rgba(0x1E1E1EBF),
@@ -109,9 +123,11 @@ pub fn dark() -> Palette {
         hover: gpui::rgba(0xFFFFFF14),
         text: gpui::rgb(0xF2F2F2),
         muted: gpui::rgb(0x888888),
+        backdrop_muted: gpui::rgb(0x888888),
         scroll_track: gpui::rgba(0x01010155),
         scroll_thumb: gpui::rgba(0x88888855),
         bar_fill: gpui::rgba(0x88888866),
+        thumb: gpui::rgb(0xC0C0C0),
         eq_panel: gpui::rgba(0x4C4C4CE6),
         eq_track: gpui::rgba(0x01010180),
         eq_thumb: gpui::rgb(0x525252),
@@ -129,15 +145,17 @@ pub fn dark() -> Palette {
 pub fn light() -> Palette {
     Palette {
         overlay: gpui::rgba(0xF7F7F7B8),
-        panel: gpui::rgba(0xFFFFFF8C),
+        panel: gpui::rgba(0xDEDEDE80),
         card: gpui::rgba(0xF4F4F4EE),
         selected: gpui::rgba(0x00000024),
         hover: gpui::rgba(0x0000000D),
         text: gpui::rgb(0x1B1B1B),
         muted: gpui::rgb(0x6E6E6E),
+        backdrop_muted: gpui::rgb(0x2A2A2A),
         scroll_track: gpui::rgba(0x0000001F),
         scroll_thumb: gpui::rgba(0x6E6E6E55),
         bar_fill: gpui::rgba(0x00000033),
+        thumb: gpui::rgb(0x484848),
         eq_panel: gpui::rgba(0x1E1E1EE6),
         eq_track: gpui::rgba(0x01010180),
         eq_thumb: gpui::rgb(0x525252),
@@ -190,11 +208,51 @@ mod tests {
         assert_eq!(palette_for(Some(LIGHT_THRESHOLD)).text, light().text);
     }
 
-    /// The slider thumb is drawn in `text`, so it must never be translucent.
+    /// The backdrop bitmap receives the wash as plain bytes, so the round trip
+    /// must not shift a colour.
     #[test]
-    fn slider_thumb_colour_is_opaque() {
-        assert_eq!(dark().text.a, 1.0);
-        assert_eq!(light().text.a, 1.0);
+    fn the_wash_survives_the_trip_through_bytes() {
+        assert_eq!(wash_rgba(dark().overlay), [0x1E, 0x1E, 0x1E, 0xBF]);
+        assert_eq!(wash_rgba(light().overlay), [0xF7, 0xF7, 0xF7, 0xB8]);
+    }
+
+    /// Secondary text drawn straight on the backdrop has to hold up against
+    /// the capped grey bitmap: dark in the light palette, light in the dark
+    /// one. `muted` is tuned for panels and is left alone.
+    #[test]
+    fn backdrop_text_contrasts_with_the_capped_backdrop() {
+        fn perceived(color: Rgba) -> f32 {
+            0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+        }
+        let cap = crate::library::MAX_BACKGROUND_LUMA;
+        let light_contrast = (cap + 0.05) / (perceived(light().backdrop_muted) + 0.05);
+        assert!(light_contrast > 2.2, "light contrast {light_contrast}");
+        let dark_contrast = (perceived(dark().backdrop_muted) + 0.05) / 0.05;
+        assert!(dark_contrast > 3.0, "dark contrast {dark_contrast}");
+        assert_eq!(dark().backdrop_muted, dark().muted);
+    }
+
+    /// The track list must read as a soft grey card in the light theme, not a
+    /// white sheet over the capped backdrop.
+    #[test]
+    fn the_light_track_panel_is_not_white() {
+        let panel = light().panel;
+        assert!(panel.r == panel.g && panel.g == panel.b, "panel is neutral");
+        assert!(panel.r < 0.95, "panel {}", panel.r);
+        assert!(panel.a < 0.6, "alpha {}", panel.a);
+    }
+
+    /// The slider thumb is an opaque grey, never pure white or black, so it
+    /// stays visible over both the track and the blurred cover.
+    #[test]
+    fn slider_thumb_is_an_opaque_grey() {
+        for palette in [dark(), light()] {
+            let thumb = palette.thumb;
+            assert_eq!(thumb.a, 1.0);
+            assert_eq!(thumb.r, thumb.g);
+            assert_eq!(thumb.g, thumb.b);
+            assert!((0.2..=0.85).contains(&thumb.r), "thumb {}", thumb.r);
+        }
     }
 
     #[test]

@@ -17,6 +17,7 @@ Shortcuts, the state format and the supported formats. Installation is in
 | Move the selected rows up / down | `Alt+Up` / `Alt+Down` | `Alt+Up` / `Alt+Down` |
 | Select a range | `Shift`-click | `Shift`-click |
 | Add or remove one row from the selection | `Cmd`-click | `Ctrl`-click |
+| Select every row | `Cmd+A` | `Ctrl+A` |
 | Remove the selection from the playlist | `Delete` / `Backspace` | `Delete` / `Backspace` |
 | Seek | click or drag the progress bar | click or drag the progress bar |
 | Volume | click or drag the volume bar | click or drag the volume bar |

@@ -19,7 +19,7 @@ everything the user can touch is documented once, in `wiki/docs/MORE.md`.
   renders a circular handle centred on the end of the fill, on a zero-width
   anchor at `left(relative(fraction))` offset by half the knob so its centre
   always tracks the fill edge. `thumb_diameter` grows with the bar height and
-  clamps to 8–12px (6px bars → 10px knobs today). The volume bar's old
+  clamps to 8–12px (6px bars → 10px knobs at the time). The volume bar's old
   `fraction.max(0.06)` minimum stub is gone; the knob is always visible on
   its own. Drag and click behaviour is untouched.
 - `src/actions.rs` — `MoveSelectedUp` / `MoveSelectedDown`, bound to
@@ -36,6 +36,11 @@ everything the user can touch is documented once, in `wiki/docs/MORE.md`.
   lands in `state.json`, so a moved playlist survives a restart.
 
 `make check` (fmt, clippy `-D warnings`, 49 unit tests) is green.
+
+Update (2026-12-07): the knob sizing rule below is history. CH-21 rebuilt both
+sliders on a shared 32px hit container with a fixed 16px `palette.thumb` knob
+([CH-21: Slider UX](2026-12-07-slider-ux.md)), and MNT-339 later added row
+drag-and-drop ([MNT-339: Playlist manager](2026-12-07-playlist-manager.md)).
 
 ## Decisions
 

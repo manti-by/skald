@@ -68,8 +68,12 @@ immediate save.
   can be reached.
 - The ghost row has no shadow or border; the design frame shows no drag state,
   so it borrows the panel palette.
+- [MNT-339: Playlist manager](https://linear.app/mnt/issue/MNT-339/playlist-manager)
+  is the ticket that asked for this work.
 - `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings` and
   `cargo fmt --check` are green. The session sandbox had no ALSA/X11/fontconfig
   development packages, so `cargo test` could not link; the new `reorder_order`
   and `drop_slot` cases were run by compiling the helpers standalone. Worth a
   full `make check` and a hand pass on both platforms.
+- Update (2026-12-12): `make check` passes in the current tree (75 unit tests);
+  the drag-and-drop hand pass on both platforms is still outstanding.

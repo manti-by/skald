@@ -402,14 +402,65 @@ fn srgb_to_linear(value: u8) -> f64 {
     }
 }
 
+/// The brightest the backdrop may get, as perceived luminance in 0..=1. Mid
+/// grey keeps a white cover from washing the window out.
+pub const MAX_BACKGROUND_LUMA: f32 = 0.5;
+
 /// Produces the small, deliberately soft background bitmap used behind the
 /// window. It is scaled to the window by the UI, which turns the bilinear
 /// upscale into the rest of the gaussian look.
-pub fn background_bitmap(image: &RgbaImage) -> RgbaImage {
+///
+/// `wash` is the palette's window tint, already composited here rather than
+/// drawn by the UI: the brightness cap has to see the final backdrop, not just
+/// the cover, or the light palette's white wash lifts a capped image right back
+/// to near-white.
+pub fn background_bitmap(image: &RgbaImage, wash: [u8; 4]) -> RgbaImage {
     let width = 330u32;
     let height = 192u32;
     let resized = imageops::resize(image, width, height, imageops::FilterType::Triangle);
-    imageops::blur(&resized, 3.0)
+    let blurred = imageops::blur(&resized, 3.0);
+    cap_luminance(wash_over(blurred, wash), MAX_BACKGROUND_LUMA)
+}
+
+/// Alpha-composites a flat `wash` over every pixel, the same way the window
+/// tint is drawn over the backdrop.
+fn wash_over(mut image: RgbaImage, wash: [u8; 4]) -> RgbaImage {
+    let alpha = f32::from(wash[3]) / 255.0;
+    for pixel in image.pixels_mut() {
+        for (under, over) in pixel.0.iter_mut().take(3).zip(wash) {
+            let below = f32::from(*under);
+            let above = f32::from(over);
+            *under = (above * alpha + below * (1.0 - alpha)).round() as u8;
+        }
+    }
+    image
+}
+
+/// Darkens the whole bitmap by one factor until its brightest pixel sits at
+/// `max`, so a white cover turns mid grey while its shading, texture and hue
+/// survive. Without the wash a dark cover is already under the cap and is left
+/// exactly as it came off the blur.
+fn cap_luminance(mut image: RgbaImage, max: f32) -> RgbaImage {
+    let brightest = image.pixels().map(pixel_luma).fold(0.0f32, f32::max);
+    if brightest <= max {
+        return image;
+    }
+    let scale = max / brightest;
+    for pixel in image.pixels_mut() {
+        for channel in 0..3 {
+            pixel.0[channel] = (f32::from(pixel.0[channel]) * scale).round() as u8;
+        }
+    }
+    image
+}
+
+/// Perceived brightness of one pixel in 0..=1, in sRGB byte values so it lines
+/// up with `MAX_BACKGROUND_LUMA`.
+fn pixel_luma(pixel: &image::Rgba<u8>) -> f32 {
+    let r = f32::from(pixel.0[0]);
+    let g = f32::from(pixel.0[1]);
+    let b = f32::from(pixel.0[2]);
+    (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
 }
 
 #[cfg(test)]
@@ -529,10 +580,78 @@ mod tests {
         assert_eq!(cover.image.dimensions(), (16, 16));
         assert!(cover.luminance > 0.7);
 
-        let background = background_bitmap(&cover.image);
+        let background = background_bitmap(&cover.image, DARK_WASH);
         assert_eq!(background.dimensions(), (330, 192));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The two window tints from `theme`, as 8-bit RGBA.
+    const DARK_WASH: [u8; 4] = [0x1E, 0x1E, 0x1E, 0xBF];
+    const LIGHT_WASH: [u8; 4] = [0xF7, 0xF7, 0xF7, 0xB8];
+
+    #[test]
+    fn background_brightness_is_capped() {
+        let white = RgbaImage::from_pixel(32, 32, Rgba([255, 255, 255, 255]));
+        let background = background_bitmap(&white, LIGHT_WASH);
+        for pixel in background.pixels() {
+            let luma = (0.2126 * f32::from(pixel[0])
+                + 0.7152 * f32::from(pixel[1])
+                + 0.0722 * f32::from(pixel[2]))
+                / 255.0;
+            assert!(luma <= MAX_BACKGROUND_LUMA + 1.0 / 255.0, "luma {luma}");
+        }
+        // White collapses to grey instead of staying white, even with the
+        // light palette's white wash on top.
+        let pixel = background.get_pixel(0, 0);
+        assert_eq!(pixel[0], pixel[1]);
+        assert_eq!(pixel[1], pixel[2]);
+        assert!(pixel[0] < 160, "channel {}", pixel[0]);
+    }
+
+    /// The cap dims the whole bitmap uniformly instead of clamping every bright
+    /// pixel to the same flat grey, so a washed white cover still shows its
+    /// shading.
+    #[test]
+    fn the_cap_dims_instead_of_flattening() {
+        let mut cover = RgbaImage::from_pixel(32, 32, Rgba([255, 255, 255, 255]));
+        for y in 0..32 {
+            for x in 0..16 {
+                cover.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+            }
+        }
+        let background = background_bitmap(&cover, LIGHT_WASH);
+        let dark = background.get_pixel(0, 0)[0];
+        let light = background.get_pixel(329, 0)[0];
+        assert!(light > dark, "dark {dark} light {light}");
+        assert!(light <= 128, "light {light}");
+    }
+
+    #[test]
+    fn background_cap_keeps_the_cover_hue() {
+        let orange = RgbaImage::from_pixel(32, 32, Rgba([255, 160, 40, 255]));
+        let background = background_bitmap(&orange, LIGHT_WASH);
+        let pixel = background.get_pixel(0, 0);
+        assert!(pixel[0] > pixel[1], "red {} green {}", pixel[0], pixel[1]);
+        assert!(pixel[1] > pixel[2], "green {} blue {}", pixel[1], pixel[2]);
+    }
+
+    /// A cover that already selects the dark palette needs no filter: its luma
+    /// stays under the cap and its colour survives untouched.
+    #[test]
+    fn a_dark_cover_is_left_alone() {
+        let navy = RgbaImage::from_pixel(32, 32, Rgba([20, 40, 90, 255]));
+        let background = background_bitmap(&navy, DARK_WASH);
+        for pixel in background.pixels() {
+            let luma = (0.2126 * f32::from(pixel[0])
+                + 0.7152 * f32::from(pixel[1])
+                + 0.0722 * f32::from(pixel[2]))
+                / 255.0;
+            assert!(luma < MAX_BACKGROUND_LUMA, "luma {luma}");
+        }
+        let pixel = background.get_pixel(0, 0);
+        assert!(pixel[2] > pixel[1], "blue {} green {}", pixel[2], pixel[1]);
+        assert!(pixel[1] > pixel[0], "green {} red {}", pixel[1], pixel[0]);
     }
 
     #[test]

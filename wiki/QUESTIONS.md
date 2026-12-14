@@ -9,8 +9,11 @@ Open questions about Skald, and the answers once they are settled.
 The wireframes only vary the cover art. The `light` frame still uses the dark
 panel and white text, while the ticket's build plan calls for a light palette
 derived from a bright cover. Implementation follows the build plan: a bright
-cover swaps the overlay to white, the panel to white at 50%, and text to near
-black. The dark palette matches the wireframes exactly.
+cover selects the light palette — overlay `#F7F7F7` at 72% (baked into the
+backdrop bitmap and brightness-capped, see
+[2026-12-12](pages/2026-12-12-backdrop-cap-and-select-all.md)), panel `#DEDEDE`
+at 50% (see [2026-12-14](pages/2026-12-14-light-panel-and-spectrum-alpha.md)),
+and text `#1B1B1B`. The dark palette matches the wireframes exactly.
 
 ### Transport buttons?
 

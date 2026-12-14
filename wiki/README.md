@@ -14,6 +14,7 @@ user-facing docs live in [docs/](docs/).
 - Link to source files and commits rather than pasting them.
 - [QUESTIONS.md](QUESTIONS.md) records open questions and their answers, so
   they are not re-litigated later.
+- Agents editing the wiki follow [AGENTS.md](AGENTS.md).
 
 ## Docs
 

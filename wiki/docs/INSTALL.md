@@ -73,6 +73,8 @@ its own.
 
 Skald creates `~/.config/skald/settings.json` and
 `~/.config/skald/state.json` on first launch, then opens an empty playlist.
+On Linux the directory is `$XDG_CONFIG_HOME/skald` when `XDG_CONFIG_HOME` is
+set.
 Use **File → Add Folder…** (`Cmd+O` / `Ctrl+O`) to add a folder, or
 **File → Add Files…** (`Cmd+Shift+O` / `Ctrl+Shift+O`) to add individual
 tracks. Folders are scanned recursively.
@@ -80,7 +82,8 @@ tracks. Folders are scanned recursively.
 ## Uninstall
 
 Remove the binary and, if you want to drop the saved playlist and settings,
-`~/.config/skald`:
+`~/.config/skald` (or `$XDG_CONFIG_HOME/skald` on Linux when that variable is
+set):
 
 ```console
 $ rm -rf ~/.config/skald ~/.local/bin/skald

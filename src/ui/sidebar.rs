@@ -57,7 +57,7 @@ impl SkaldApp {
                 .top_0()
                 .left_0()
                 .size_full()
-                .bg(gpui::black())
+                .bg(gpui::rgba(0x000000F8))
                 .into_any_element(),
         };
 
@@ -83,7 +83,6 @@ impl SkaldApp {
                     .min_h(px(SPECTRUM_HEIGHT))
                     .relative()
                     .overflow_hidden()
-                    .bg(gpui::black())
                     .child(spectrum),
             )
             .into_any_element()

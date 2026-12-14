@@ -169,7 +169,9 @@ fn slider_parts(
             .top(px(TRACK_HEIGHT / 2.0 - THUMB_SIZE / 2.0))
             .size(px(THUMB_SIZE))
             .rounded_full()
-            .bg(palette.text)
+            // A soft grey thumb, never pure white or black, so it reads on
+            // both the track and the blurred cover.
+            .bg(palette.thumb)
             .cursor(if dragging {
                 CursorStyle::ClosedHand
             } else {
@@ -261,7 +263,7 @@ impl SkaldApp {
                     .items_end()
                     .justify_between()
                     .text_size(px(10.))
-                    .text_color(palette.muted)
+                    .text_color(palette.backdrop_muted)
                     .child(self.position_field(cx))
                     .child(div().child(format_clock(self.duration()))),
             )
@@ -317,7 +319,7 @@ impl SkaldApp {
                     .text_color(if detail.1 {
                         palette.error
                     } else {
-                        palette.muted
+                        palette.backdrop_muted
                     })
                     .truncate()
                     .child(detail.0),
@@ -408,7 +410,11 @@ impl SkaldApp {
             .flex()
             .justify_end()
             .text_size(px(11.))
-            .text_color(if editing { palette.text } else { palette.muted })
+            .text_color(if editing {
+                palette.text
+            } else {
+                palette.backdrop_muted
+            })
             .border_b_1()
             .border_color(if editing {
                 palette.text
@@ -532,7 +538,7 @@ impl SkaldApp {
             .text_color(if editing || focused {
                 palette.text
             } else {
-                palette.muted
+                palette.backdrop_muted
             })
             .border_b_1()
             .border_color(if editing || focused {

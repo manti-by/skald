@@ -18,6 +18,7 @@ actions!(
         PlayPause,
         PlaySelected,
         RemoveSelected,
+        SelectAll,
         SelectPrevious,
         SelectNext,
         MoveSelectedUp,
@@ -47,6 +48,7 @@ pub fn bind_keys() -> Vec<KeyBinding> {
         KeyBinding::new("alt-down", MoveSelectedDown, None),
         KeyBinding::new("escape", CloseOverlay, None),
     ];
+    bindings.push(KeyBinding::new(&format!("{MOD}-a"), SelectAll, None));
     bindings.push(KeyBinding::new(&format!("{MOD}-o"), AddFolder, None));
     bindings.push(KeyBinding::new(&format!("{MOD}-shift-o"), AddFiles, None));
     bindings.push(KeyBinding::new(&format!("{MOD}-e"), ToggleEqualizer, None));
@@ -62,7 +64,7 @@ mod tests {
     #[test]
     fn binds_every_shortcut_from_the_docs() {
         let bindings = bind_keys();
-        assert_eq!(bindings.len(), 14);
+        assert_eq!(bindings.len(), 15);
 
         let keys: Vec<_> = bindings
             .iter()
@@ -79,7 +81,7 @@ mod tests {
         ] {
             assert!(keys.iter().any(|bound| bound == key), "missing {key}");
         }
-        for key in ["o", "e", "i", "q"] {
+        for key in ["a", "o", "e", "i", "q"] {
             assert!(keys.iter().any(|bound| bound == key), "missing {key}");
         }
 
