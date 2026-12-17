@@ -20,15 +20,22 @@ the playlist and the last played track. Both are created on first run.
 | --- | --- |
 | `make build` | Build the binary into `target/debug/skald`. |
 | `make run` | Launch the player. |
-| `make test` | Run the unit tests. No test opens a window or touches the audio device. |
-| `make check` | `fmt --check`, clippy with `-D warnings`, and tests; the gate before committing. |
+| `make test` | Run the unit tests only. No test opens a window or touches the audio device. Does not format or lint. |
+| `make check` | `fmt --check`, clippy with `-D warnings`, and tests; the gate before committing. Run this after every change. |
+| `make fmt-check` | Check formatting only. |
+| `make lint` | Clippy over every target, including tests, with `-D warnings`. |
 | `make release` | Runs the `make check` gate, then builds `target/release/skald`. |
 | `make install` | `cargo install --path .`, into `CARGO_HOME/bin`. What `wiki/docs/INSTALL.md` tells users. |
 | `make app` | Runs the `make check` gate, builds release, then bundles `target/Skald.app`. |
 | `make icons` | Regenerates `assets/icon.icns` from `media/skald.svg`. |
 | `make clean` | `cargo clean`, plus the `.app` bundle and the icon scratch directory. |
 | `cargo fmt` | Format. `cargo fmt --check` must be clean. |
-| `cargo clippy --all-targets -- -D warnings` | Lint. Warnings are failures. |
+| `cargo clippy --all-targets -- -D warnings` | Lint. Warnings are failures, including the ones `cargo test` does not report in test code. |
+
+Always verify with `make check`, not just `make test`. `cargo test` does not run
+the formatter or clippy, and clippy checks test targets too (`--all-targets`),
+so unused imports, unused `mut` or constant assertions inside `#[cfg(test)]`
+code fail the gate even when every test passes.
 
 ## Layout
 

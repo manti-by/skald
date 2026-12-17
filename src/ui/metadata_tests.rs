@@ -17,7 +17,7 @@ use crate::ui::metadata_overlay::{
 };
 use crate::ui::row_menu::{MENU_HEIGHT, MENU_WIDTH};
 use crate::ui::theme::{FRAME_HEIGHT, FRAME_WIDTH};
-use std::any::{Any as _, TypeId};
+use std::any::TypeId;
 
 fn blank() -> Metadata {
     Metadata {
@@ -126,10 +126,12 @@ fn text_editing_appends_backspaces_and_stops_at_the_cap() {
 
 #[test]
 fn row_menu_dimensions_fit_inside_the_design_frame() {
-    assert!(MENU_WIDTH > 0.0);
-    assert!(MENU_HEIGHT > 0.0);
-    assert!(MENU_WIDTH <= FRAME_WIDTH);
-    assert!(MENU_HEIGHT <= FRAME_HEIGHT);
+    const {
+        assert!(MENU_WIDTH > 0.0);
+        assert!(MENU_HEIGHT > 0.0);
+        assert!(MENU_WIDTH <= FRAME_WIDTH);
+        assert!(MENU_HEIGHT <= FRAME_HEIGHT);
+    }
 }
 
 #[test]

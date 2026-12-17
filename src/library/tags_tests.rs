@@ -339,7 +339,7 @@ fn id3_text(id: &str, value: &str) -> (String, Vec<u8>) {
 }
 
 fn id3_comment(value: &str) -> (String, Vec<u8>) {
-    let mut body = if value.is_ascii() {
+    let body = if value.is_ascii() {
         let mut body = vec![0u8];
         body.extend_from_slice(b"eng");
         body.push(0);
@@ -519,10 +519,7 @@ fn id3_frames(path: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn id3_frame_ids(path: &Path) -> Vec<String> {
-    id3_frames(path)
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect()
+    id3_frames(path).into_iter().map(|(id, _)| id).collect()
 }
 
 /// The MIME type and picture type of each APIC frame, in file order.
@@ -722,7 +719,7 @@ fn read_corrupt_file_does_not_panic_and_scan_still_skips_it() {
         assert!(snapshot.cover.is_none());
     }
 
-    let tracks = scan(&[dir.clone()]);
+    let tracks = scan(std::slice::from_ref(&dir));
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].path, healthy);
 
@@ -940,7 +937,7 @@ fn saving_tags_and_cover_leaves_audio_stream_intact() {
 
     tags::write(&path, &full_metadata(), CoverEdit::Set(cover)).unwrap();
 
-    let tracks = scan(&[dir.clone()]);
+    let tracks = scan(std::slice::from_ref(&dir));
     assert_eq!(tracks.len(), 1);
     let after = &tracks[0];
     assert_eq!(after.path, path);
@@ -1332,7 +1329,10 @@ fn cover_read_returns_jpeg_and_png_front_cover_data() {
     assert_eq!(bytes, jpeg);
     assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::Jpeg);
     assert_eq!(flac_picture_types(&jpeg_path), vec![3]);
-    assert_eq!(flac_picture_mimes(&jpeg_path), vec!["image/jpeg".to_string()]);
+    assert_eq!(
+        flac_picture_mimes(&jpeg_path),
+        vec!["image/jpeg".to_string()]
+    );
     let cover = load_cover(&jpeg_path).expect("decoded JPEG cover");
     assert_eq!(cover.image.dimensions(), (17, 11));
     assert_eq!(cover.image, decode(&jpeg));
@@ -1346,7 +1346,10 @@ fn cover_read_returns_jpeg_and_png_front_cover_data() {
     assert_eq!(bytes, png);
     assert_eq!(image::guess_format(&bytes).unwrap(), ImageFormat::Png);
     assert!(id3_frame_ids(&png_path).iter().any(|frame| frame == "APIC"));
-    assert_eq!(id3_apic_details(&png_path), vec![("image/png".to_string(), 3)]);
+    assert_eq!(
+        id3_apic_details(&png_path),
+        vec![("image/png".to_string(), 3)]
+    );
     let cover = load_cover(&png_path).expect("decoded PNG cover");
     assert_eq!(cover.image.dimensions(), (13, 9));
     assert_eq!(cover.image, decode(&png));
