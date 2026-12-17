@@ -9,23 +9,26 @@ use crate::actions::{
     MoveSelectedUp, PlayPause, PlaySelected, RemoveSelected, SelectAll, SelectNext, SelectPrevious,
     ToggleEqualizer,
 };
+use crate::library::tags::{self, CoverEdit, Metadata};
 use crate::library::{self, Track, format_clock};
 use crate::player::{Event, Player};
 use crate::settings::{self, PlayerState, Settings, WindowState};
 use crate::ui::eq_overlay::gain_at_window_y;
+use crate::ui::metadata_overlay::FIELD_LABELS;
 use crate::ui::now_playing::{
     CLOCK_EDIT_MAX, SEEK_PAGE, SEEK_STEP, Step, VOLUME_EDIT_MAX, VOLUME_PAGE, VOLUME_STEP,
     VOLUME_WIDTH, apply_step, edit_text, fraction_at, main_x, parse_clock, parse_volume_percent,
     step_for_key, volume_x,
 };
+use crate::ui::row_menu::{MENU_HEIGHT, MENU_WIDTH};
 use crate::ui::shell::{self, SPECTRUM_COLUMNS};
 use crate::ui::theme::{
     FONT_FAMILY, Palette, ROW_HEIGHT, VISIBLE_ROWS, palette_for, scroll_to_show, wash_rgba,
 };
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, MouseButton, Pixels, Render,
-    RenderImage, ScrollDelta, SharedString, Window, div,
+    AnyElement, Bounds, Context, ExternalPaths, FocusHandle, MouseButton, Pixels, Point, Render,
+    RenderImage, ScrollDelta, SharedString, Window, div, point, px,
 };
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -52,6 +55,27 @@ pub struct RowDrag {
     pub label: SharedString,
 }
 
+/// The right-click popup on a playlist row: the row it belongs to and where
+/// the pointer opened it, in window coordinates.
+pub struct RowMenu {
+    pub index: usize,
+    pub position: Point<Pixels>,
+}
+
+/// The metadata form: the row it edits, the fields being typed into, the
+/// pending cover change and the preview of the cover slot.
+pub struct MetadataEditor {
+    pub index: usize,
+    pub fields: Metadata,
+    pub focus: usize,
+    pub loaded: bool,
+    pub saving: bool,
+    pub error: Option<String>,
+    pub cover: CoverEdit,
+    pub preview: Option<Arc<RenderImage>>,
+    pub has_cover: bool,
+}
+
 pub struct SkaldApp {
     pub(crate) tracks: Vec<Track>,
     pub(crate) selected: HashSet<usize>,
@@ -68,6 +92,8 @@ pub struct SkaldApp {
     pub(crate) spectrum_image: Option<Arc<RenderImage>>,
     pub(crate) luminance: Option<f32>,
     pub(crate) overlay: Option<Overlay>,
+    pub(crate) row_menu: Option<RowMenu>,
+    pub(crate) editor: Option<MetadataEditor>,
     pub(crate) drag: Option<Slider>,
     pub(crate) slider_hover: Option<Slider>,
     pub(crate) slider_focus: Option<Slider>,
@@ -88,6 +114,7 @@ pub struct SkaldApp {
     last_tick: Instant,
     scroll_fraction: f32,
     cover_generation: u64,
+    editor_generation: u64,
     ticks: u64,
     ticking: bool,
     pending_paths: Vec<PathBuf>,
@@ -125,6 +152,8 @@ impl SkaldApp {
             last_tick: Instant::now(),
             luminance: None,
             overlay: None,
+            row_menu: None,
+            editor: None,
             drag: None,
             slider_hover: None,
             slider_focus: None,
@@ -142,6 +171,7 @@ impl SkaldApp {
             spectrum_history: VecDeque::with_capacity(SPECTRUM_COLUMNS),
             scroll_fraction: 0.0,
             cover_generation: 0,
+            editor_generation: 0,
             ticks: 0,
             ticking: false,
             pending_paths,
@@ -194,9 +224,258 @@ impl SkaldApp {
     }
 
     pub(crate) fn close_overlay(&mut self, cx: &mut Context<Self>) {
-        if self.overlay.take().is_some() {
+        let mut closed = self.overlay.take().is_some();
+        if self.row_menu.take().is_some() {
+            closed = true;
+        }
+        if self.editor.is_some() {
+            self.close_editor(cx);
+            closed = true;
+        }
+        if closed {
             cx.notify();
         }
+    }
+
+    // --------------------------------------------------------------- metadata
+
+    /// Opens the right-click popup for row `index` at the pointer, kept inside
+    /// the window so neither edge can hide it.
+    pub(crate) fn open_row_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index >= self.tracks.len() || self.editor.is_some() {
+            return;
+        }
+        let viewport = window.viewport_size();
+        let max_x = (f32::from(viewport.width) - MENU_WIDTH).max(0.0);
+        let max_y = (f32::from(viewport.height) - MENU_HEIGHT).max(0.0);
+        let x = f32::from(position.x).clamp(0.0, max_x);
+        let y = f32::from(position.y).clamp(0.0, max_y);
+        self.row_menu = Some(RowMenu {
+            index,
+            position: point(px(x), px(y)),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_row_menu(&mut self, cx: &mut Context<Self>) {
+        if self.row_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Opens the metadata form for row `index` and reads its tags off the UI
+    /// thread; the form shows `Loading tags…` until the read lands.
+    pub(crate) fn open_metadata_editor(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.tracks.get(index).map(|track| track.path.clone()) else {
+            return;
+        };
+        self.row_menu = None;
+        let generation = self.editor_generation.wrapping_add(1);
+        self.editor_generation = generation;
+        self.editor = Some(MetadataEditor {
+            index,
+            fields: Metadata::default(),
+            focus: 0,
+            loaded: false,
+            saving: false,
+            error: None,
+            cover: CoverEdit::Keep,
+            preview: None,
+            has_cover: false,
+        });
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let snapshot = cx
+                .background_executor()
+                .spawn(async move { tags::read(&path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.editor_generation != generation {
+                    return;
+                }
+                let Some(editor) = this.editor.as_mut() else {
+                    return;
+                };
+                editor.loaded = true;
+                match snapshot {
+                    Ok(snapshot) => {
+                        editor.fields = snapshot.metadata;
+                        editor.has_cover = snapshot.cover.is_some();
+                        editor.preview = snapshot.cover.as_deref().and_then(cover_preview);
+                    }
+                    Err(error) => {
+                        log::warn!("could not read the tags: {error:#}");
+                        editor.error = Some(format!("Could not read the tags: {error}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn close_editor(&mut self, cx: &mut Context<Self>) {
+        self.editor_generation = self.editor_generation.wrapping_add(1);
+        if let Some(editor) = self.editor.take() {
+            if let Some(preview) = editor.preview {
+                cx.drop_image(preview, None);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn cancel_metadata(&mut self, cx: &mut Context<Self>) {
+        if self.editor.is_some() {
+            self.close_editor(cx);
+        }
+    }
+
+    pub(crate) fn set_editor_focus(&mut self, field: usize, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut()
+            && field < FIELD_LABELS.len()
+        {
+            editor.focus = field;
+            cx.notify();
+        }
+    }
+
+    /// Picks a JPEG or PNG for the cover slot and swaps it into the preview.
+    pub(crate) fn pick_cover(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_ref() else {
+            return;
+        };
+        if editor.saving {
+            return;
+        }
+        let generation = self.editor_generation;
+        let future = rfd::AsyncFileDialog::new()
+            .set_title("Choose Cover Art")
+            .add_filter("Images", &["jpg", "jpeg", "png"])
+            .pick_file();
+        cx.spawn(async move |this, cx| {
+            let Some(handle) = future.await else {
+                return;
+            };
+            let path = handle.path().to_path_buf();
+            let bytes = cx
+                .background_executor()
+                .spawn(async move { std::fs::read(&path) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.editor_generation != generation {
+                    return;
+                }
+                let Some(editor) = this.editor.as_mut() else {
+                    return;
+                };
+                match bytes {
+                    Ok(bytes) => match cover_preview(&bytes) {
+                        Some(preview) => {
+                            if let Some(old) = editor.preview.replace(preview) {
+                                cx.drop_image(old, None);
+                            }
+                            editor.cover = CoverEdit::Set(bytes);
+                            editor.has_cover = true;
+                            editor.error = None;
+                        }
+                        None => {
+                            editor.error = Some("Could not read that image".to_string());
+                        }
+                    },
+                    Err(error) => {
+                        log::warn!("could not read the chosen cover: {error}");
+                        editor.error = Some("Could not read that image".to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn remove_cover(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if editor.saving || !editor.loaded {
+            return;
+        }
+        if let Some(preview) = editor.preview.take() {
+            cx.drop_image(preview, None);
+        }
+        editor.cover = CoverEdit::Remove;
+        editor.has_cover = false;
+        editor.error = None;
+        cx.notify();
+    }
+
+    /// Writes the form to the file off the UI thread, then refreshes the row
+    /// and the playing cover from what the file now says.
+    pub(crate) fn save_metadata(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        if editor.saving || !editor.loaded {
+            return;
+        }
+        let index = editor.index;
+        let Some(path) = self.tracks.get(index).map(|track| track.path.clone()) else {
+            return;
+        };
+        let fields = editor.fields.clone();
+        let cover = editor.cover.clone();
+        let shown_path = path.clone();
+        editor.saving = true;
+        editor.error = None;
+        cx.notify();
+
+        let generation = self.editor_generation;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    tags::write(&path, &fields, cover)?;
+                    library::read_track(&path)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let same_editor = this.editor_generation == generation;
+                match result {
+                    Ok(track) => {
+                        // The file changed on disk, so the row and the cover
+                        // follow it even if the form was closed mid-write.
+                        if index < this.tracks.len() && this.tracks[index].path == shown_path {
+                            this.tracks[index] = track;
+                            if this.current == Some(index) {
+                                this.load_cover(cx);
+                            }
+                        }
+                        if same_editor {
+                            this.close_editor(cx);
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!(
+                            "could not write the tags of {}: {error:#}",
+                            shown_path.display()
+                        );
+                        if same_editor && let Some(editor) = this.editor.as_mut() {
+                            editor.saving = false;
+                            editor.error = Some(format!("Could not save the tags: {error}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---------------------------------------------------------------- playlist
@@ -797,7 +1076,7 @@ impl SkaldApp {
     /// the field's key listener, so playlist and playback shortcuts check this
     /// and step aside, otherwise Backspace would delete rows mid-edit.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.slider_edit.is_some()
+        self.slider_edit.is_some() || self.editor.is_some() || self.row_menu.is_some()
     }
 
     pub(crate) fn set_eq_gain_at(
@@ -1329,20 +1608,42 @@ impl Render for SkaldApp {
                 cx.listener(|this, _, _, cx| this.end_slider_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                this.handle_slider_key(event, cx)
+                if this.editor.is_some() {
+                    this.handle_editor_key(event, cx);
+                } else {
+                    this.handle_slider_key(event, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &AddFolder, _, cx| this.add_folder(cx)))
-            .on_action(cx.listener(|this, _: &AddFiles, _, cx| this.add_files(cx)))
-            .on_action(cx.listener(|this, _: &ExportPlaylist, _, cx| this.export_playlist(cx)))
-            .on_action(
-                cx.listener(|this, _: &CopyPlaylistFiles, _, cx| this.copy_playlist_files(cx)),
-            )
+            .on_action(cx.listener(|this, _: &AddFolder, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.add_folder(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &AddFiles, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.add_files(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ExportPlaylist, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.export_playlist(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyPlaylistFiles, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.copy_playlist_files(cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleEqualizer, _, cx| {
-                this.toggle_overlay(Overlay::Equalizer, cx)
+                if !this.shortcuts_blocked() {
+                    this.toggle_overlay(Overlay::Equalizer, cx)
+                }
             }))
-            .on_action(
-                cx.listener(|this, _: &About, _, cx| this.toggle_overlay(Overlay::About, cx)),
-            )
+            .on_action(cx.listener(|this, _: &About, _, cx| {
+                if !this.shortcuts_blocked() {
+                    this.toggle_overlay(Overlay::About, cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _, cx| this.close_overlay(cx)))
             .on_action(cx.listener(|this, _: &PlayPause, _, cx| {
                 if !this.shortcuts_blocked() {
@@ -1394,6 +1695,12 @@ impl Render for SkaldApp {
                 Overlay::Equalizer => self.render_eq_overlay(cx),
                 Overlay::About => self.render_about_overlay(cx),
             });
+        }
+        if let Some(menu) = self.render_row_menu(cx) {
+            root = root.child(menu);
+        }
+        if self.editor.is_some() {
+            root = root.child(self.render_metadata_overlay(cx));
         }
 
         root.child(self.render_titlebar(cx))
@@ -1457,6 +1764,12 @@ fn first_moved(new_order: &[usize], moving: &HashSet<usize>) -> usize {
 
 fn path_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Turns cover bytes into a texture for the editor's preview.
+fn cover_preview(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let image = image::load_from_memory(bytes).ok()?.into_rgba8();
+    Some(shell::render_image(image))
 }
 
 /// A native message dialog describing how an export went.

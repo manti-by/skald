@@ -7,6 +7,9 @@ mod player;
 mod settings;
 mod ui;
 
+#[cfg(test)]
+mod repo_tests;
+
 use crate::actions::{
     About, AddFiles, AddFolder, CopyPlaylistFiles, ExportPlaylist, MoveSelectedDown,
     MoveSelectedUp, PlayPause, PlaySelected, Quit, RemoveSelected, SelectAll, SelectNext,

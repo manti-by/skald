@@ -20,15 +20,22 @@ the playlist and the last played track. Both are created on first run.
 | --- | --- |
 | `make build` | Build the binary into `target/debug/skald`. |
 | `make run` | Launch the player. |
-| `make test` | Run the unit tests. No test opens a window or touches the audio device. |
-| `make check` | `fmt --check`, clippy with `-D warnings`, and tests; the gate before committing. |
+| `make test` | Run the unit tests only. No test opens a window or touches the audio device. Does not format or lint. |
+| `make check` | `fmt --check`, clippy with `-D warnings`, and tests; the gate before committing. Run this after every change. |
+| `make fmt-check` | Check formatting only. |
+| `make lint` | Clippy over every target, including tests, with `-D warnings`. |
 | `make release` | Runs the `make check` gate, then builds `target/release/skald`. |
 | `make install` | `cargo install --path .`, into `CARGO_HOME/bin`. What `wiki/docs/INSTALL.md` tells users. |
 | `make app` | Runs the `make check` gate, builds release, then bundles `target/Skald.app`. |
 | `make icons` | Regenerates `assets/icon.icns` from `media/skald.svg`. |
 | `make clean` | `cargo clean`, plus the `.app` bundle and the icon scratch directory. |
 | `cargo fmt` | Format. `cargo fmt --check` must be clean. |
-| `cargo clippy --all-targets -- -D warnings` | Lint. Warnings are failures. |
+| `cargo clippy --all-targets -- -D warnings` | Lint. Warnings are failures, including the ones `cargo test` does not report in test code. |
+
+Always verify with `make check`, not just `make test`. `cargo test` does not run
+the formatter or clippy, and clippy checks test targets too (`--all-targets`),
+so unused imports, unused `mut` or constant assertions inside `#[cfg(test)]`
+code fail the gate even when every test passes.
 
 ## Layout
 
@@ -37,8 +44,8 @@ the playlist and the last played track. Both are created on first run.
 | `src/main.rs` | Process entry: logging, fonts, menu wiring, window creation. |
 | `src/app.rs` | `SkaldApp`, the root view. Owns the playlist, player handle, overlays and persisted state. |
 | `src/actions.rs` | GPUI actions and their key bindings. |
-| `src/ui/` | One module per region of the design frame: `shell`, `track_list`, `sidebar`, `now_playing`, `eq_overlay`, `about_overlay`, `add_overlay`, `titlebar`, `theme`. |
-| `src/library/` | Playlist model, recursive directory scan, tag and cover extraction, playlist export. |
+| `src/ui/` | One module per region of the design frame: `shell`, `track_list`, `sidebar`, `now_playing`, `eq_overlay`, `about_overlay`, `add_overlay`, `metadata_overlay`, `row_menu`, `titlebar`, `theme`. |
+| `src/library/` | Playlist model, recursive directory scan, tag and cover extraction, tag writing (`tags`), playlist export. |
 | `src/player/` | `engine` (cpal output and commands), `decoder` (symphonia), `dsp` (biquad EQ and FFT taps), `spectrum` (waterfall buffer). |
 | `src/settings/` | Paths, JSON schemas, first-run creation and atomic writes. |
 | `install.sh` | POSIX-sh installer used by `wiki/docs/INSTALL.md`: downloads the release asset, verifies its SHA-256 and installs `skald` into `~/.local/bin`. |

@@ -131,6 +131,12 @@ impl SkaldApp {
                     this.click_row(index, event.modifiers, event.click_count, cx);
                 }),
             )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.open_row_menu(index, event.position, window, cx);
+                }),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.collapse_selection(index, cx);
             }));
