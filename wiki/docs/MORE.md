@@ -24,7 +24,9 @@ Shortcuts, the state format and the supported formats. Installation is in
 | Move keyboard focus between the volume and seek bars | `Tab` | `Tab` |
 | Nudge a focused bar | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` |
 | Type an exact value | click the percentage or the elapsed time, then `Enter` | click the percentage or the elapsed time, then `Enter` |
+| Edit a track's metadata | right-click the row | right-click the row |
 | Close the equalizer or About | `Esc` or click outside | `Esc` or click outside |
+| Close the row menu or the metadata editor | `Esc` | `Esc` |
 | Quit | `Cmd+Q` | `Ctrl+Q` |
 
 Removing a row never deletes the file. Missing files are dropped from the
@@ -42,6 +44,27 @@ whole selection moves together, keeping its order.
 the files on disk. Every playlist change is saved to `state.json`, so the order
 survives a restart. A drag can only move a row within the ten visible rows;
 scroll the list first to reach a row further away.
+
+## Editing metadata
+
+Right-click a row to open a small menu with one entry, **Edit Metadata**. The
+editor opens on the track's tags, read from the file itself, and shows seven
+standard fields: artist, title, album, year/date, track number, comment and
+genre. Click a field to type into it; `Tab` moves to the next field, Backspace
+and Delete remove the last character, and `Enter` saves. A field left empty has
+its tag removed from the file when you save.
+
+The right-hand column shows the embedded cover art, if the file has any, with
+**Add…** when there is none and **Replace…** and **Delete** when there is one.
+Only JPEG and PNG images are accepted. Cover art is written into the file's
+standard tag: ID3v2 for MP3 and WAV, Vorbis comments for FLAC.
+
+**Save** writes the tags and the cover back to the audio file, and the playlist
+row and now-playing line update from what was saved. **Cancel**, the close dot
+or `Esc` closes the editor without touching the file. Tags the editor does not
+show, such as album artist or disc number, are preserved. The save is applied
+to a copy that replaces the track only once it has been written, so a failed
+save leaves the track unchanged.
 
 ## Exporting the playlist
 

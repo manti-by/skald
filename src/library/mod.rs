@@ -6,6 +6,10 @@
 //! large library does not pay for thousands of 1400x1400 JPEGs at once.
 
 pub mod export;
+pub mod tags;
+
+#[cfg(test)]
+mod tags_tests;
 
 use anyhow::{Context as _, Result};
 use image::{RgbaImage, imageops};

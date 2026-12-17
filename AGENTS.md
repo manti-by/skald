@@ -37,8 +37,8 @@ the playlist and the last played track. Both are created on first run.
 | `src/main.rs` | Process entry: logging, fonts, menu wiring, window creation. |
 | `src/app.rs` | `SkaldApp`, the root view. Owns the playlist, player handle, overlays and persisted state. |
 | `src/actions.rs` | GPUI actions and their key bindings. |
-| `src/ui/` | One module per region of the design frame: `shell`, `track_list`, `sidebar`, `now_playing`, `eq_overlay`, `about_overlay`, `add_overlay`, `titlebar`, `theme`. |
-| `src/library/` | Playlist model, recursive directory scan, tag and cover extraction, playlist export. |
+| `src/ui/` | One module per region of the design frame: `shell`, `track_list`, `sidebar`, `now_playing`, `eq_overlay`, `about_overlay`, `add_overlay`, `metadata_overlay`, `row_menu`, `titlebar`, `theme`. |
+| `src/library/` | Playlist model, recursive directory scan, tag and cover extraction, tag writing (`tags`), playlist export. |
 | `src/player/` | `engine` (cpal output and commands), `decoder` (symphonia), `dsp` (biquad EQ and FFT taps), `spectrum` (waterfall buffer). |
 | `src/settings/` | Paths, JSON schemas, first-run creation and atomic writes. |
 | `install.sh` | POSIX-sh installer used by `wiki/docs/INSTALL.md`: downloads the release asset, verifies its SHA-256 and installs `skald` into `~/.local/bin`. |

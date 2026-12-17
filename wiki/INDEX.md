@@ -8,6 +8,10 @@ for conventions and [TEMPLATE.md](TEMPLATE.md) for the page template.
 
 _Newest first._
 
+- [MNT-347: Metadata editor](pages/2026-12-17-mnt-347-metadata-editor.md) — The metadata editor subsystem was implemented, enabling users to edit ID3 and Vorbis tags via a right-click context menu, with fields for artist, title, album, year, track number, comment, genre, and cover art management, using the `lofty` crate for backend operations. (2026-12-17)
+- [MNT-347: Metadata editor](pages/2026-12-17-metadata-editor.md) — right-click
+  row menu, metadata form for the seven standard tags and the embedded cover,
+  written with `lofty` through a temp copy plus rename (2026-12-17)
 - [Light track-list panel and translucent spectrogram](pages/2026-12-14-light-panel-and-spectrum-alpha.md)
   — greyer light `panel` colour and 3% alpha on the spectrogram raster
   (2026-12-14)
@@ -53,6 +57,11 @@ _Newest first._
   (the original knob sizing)
 - [Backdrop brightness cap and Select All](pages/2026-12-12-backdrop-cap-and-select-all.md)
 - [Light track-list panel and translucent spectrogram](pages/2026-12-14-light-panel-and-spectrum-alpha.md)
+
+### Metadata
+
+- [MNT-347: Metadata editor](pages/2026-12-17-metadata-editor.md)
+- [MNT-347: Metadata editor](pages/2026-12-17-mnt-347-metadata-editor.md) — 2026-12-17
 
 ### Player foundation
 
