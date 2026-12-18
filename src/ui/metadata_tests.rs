@@ -1,4 +1,5 @@
-//! Tests for the metadata editor's pure UI surface (MNT-347).
+//! Tests for the metadata editor's pure UI surface (MNT-347), plus CH-25
+//! playlist-tab UI checks.
 //!
 //! The popup placement, the row-menu entry list and the row-target
 //! bookkeeping live inside `SkaldApp` methods that need a GPUI `Window` and
@@ -9,6 +10,12 @@
 //! file in `library::tags_tests`. The cover change descriptor is
 //! `library::tags::CoverEdit`: `Set` is the add/replace action and `Remove`
 //! is delete.
+//!
+//! For CH-25, the tab menu reuses `row_menu::{MENU_WIDTH, MENU_HEIGHT}` and
+//! the rename modal reuses `metadata_overlay::apply_text_key`, so the tests
+//! below bind to those real constants and helper. The plan's
+//! `TAB_MENU_ENTRIES` descriptor does not exist in the implementation, so the
+//! one-entry `Rename` list is not asserted headlessly.
 
 use crate::actions::{CloseOverlay, bind_keys};
 use crate::library::tags::{CoverEdit, Metadata};
@@ -16,7 +23,10 @@ use crate::ui::metadata_overlay::{
     FIELD_EDIT_MAX, FIELD_LABELS, apply_text_key, field_value, field_value_mut,
 };
 use crate::ui::row_menu::{MENU_HEIGHT, MENU_WIDTH};
-use crate::ui::theme::{FRAME_HEIGHT, FRAME_WIDTH};
+use crate::ui::theme::{
+    FRAME_HEIGHT, FRAME_WIDTH, PAD_BOTTOM, PAD_TOP, PANEL_HEIGHT, ROW_HEIGHT, TABS_GAP,
+    TABS_HEIGHT, VISIBLE_ROWS,
+};
 use std::any::TypeId;
 
 fn blank() -> Metadata {
@@ -146,4 +156,57 @@ fn escape_still_closes_overlays_and_the_shortcut_count_is_unchanged() {
         escape.action().as_any().type_id(),
         TypeId::of::<CloseOverlay>()
     );
+}
+
+#[test]
+fn ch25_tab_menu_dimensions_fit_inside_the_design_frame() {
+    const {
+        assert!(MENU_WIDTH > 0.0);
+        assert!(MENU_HEIGHT > 0.0);
+        assert!(MENU_WIDTH <= FRAME_WIDTH);
+        assert!(MENU_HEIGHT <= FRAME_HEIGHT);
+    }
+}
+
+#[test]
+fn ch25_tab_strip_fits_the_frame_without_breaking_the_ten_visible_rows() {
+    const {
+        assert!(TABS_HEIGHT > 0.0);
+        assert!(ROW_HEIGHT * (VISIBLE_ROWS as f32 + 1.0) <= PANEL_HEIGHT);
+        assert!(TABS_HEIGHT + TABS_GAP + PANEL_HEIGHT <= FRAME_HEIGHT - PAD_TOP - PAD_BOTTOM);
+    }
+}
+
+#[test]
+fn ch25_rename_typing_behaves_like_the_other_text_fields() {
+    assert_eq!(
+        apply_text_key("Default", "x", Some("s")),
+        Some("Defaults".to_string())
+    );
+    assert_eq!(
+        apply_text_key("Default", "space", Some(" ")),
+        Some("Default ".to_string())
+    );
+    assert_eq!(
+        apply_text_key("Default", "backspace", None),
+        Some("Defaul".to_string())
+    );
+    assert_eq!(
+        apply_text_key("Default", "delete", None),
+        Some("Defaul".to_string())
+    );
+    assert_eq!(apply_text_key("", "backspace", None), Some(String::new()));
+    assert_eq!(apply_text_key("", "delete", None), Some(String::new()));
+    for key in ["up", "down", "enter", "tab", "escape"] {
+        assert!(
+            apply_text_key("Default", key, None).is_none(),
+            "named key {key} must not edit the rename field"
+        );
+    }
+    assert!(apply_text_key("Default", "x", Some("xy")).is_none());
+    assert!(apply_text_key("Default", "x", Some("\n")).is_none());
+    let cap = FIELD_EDIT_MAX;
+    assert!(cap > 0);
+    let full = "x".repeat(FIELD_EDIT_MAX);
+    assert!(apply_text_key(&full, "x", Some("y")).is_none());
 }

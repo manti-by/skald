@@ -1,8 +1,8 @@
 # Skald
 
 Skald is a small desktop music player in the spirit of Foobar2000: a blurred
-album-art backdrop, one flat track list, and no playlist tabs. It plays FLAC,
-WAV and MP3, reads embedded or folder cover art, draws a live spectrogram, and
+album-art backdrop, one flat track list, and playlist tabs. It plays FLAC, WAV
+and MP3, reads embedded or folder cover art, draws a live spectrogram, and
 keeps its state in `~/.config/skald` (`$XDG_CONFIG_HOME/skald` on Linux when
 that is set).
 
@@ -13,6 +13,8 @@ Built with Rust and [GPUI](https://gpui.rs), and runs on macOS and Ubuntu 24.04.
 ## Features
 
 - Album art sidebar with a live, scrolling spectrogram beneath it.
+- Playlist tabs above the track list: add an empty playlist, close one, rename
+  it or drag it to reorder. Imports and window drops land in the active tab.
 - One track list with index, artist, title, album, duration and bitrate.
 - Double-click or Enter plays; Space pauses; playback advances to the next track.
 - Drag files or folders onto the window to add them (folders are scanned
@@ -32,8 +34,8 @@ Built with Rust and [GPUI](https://gpui.rs), and runs on macOS and Ubuntu 24.04.
   covers get the light one.
 - Custom window controls: close, minimize and maximize in the top strip, which
   also drags the window.
-- Window position, volume, EQ gains, playlist (saved on every edit, so its
-  order survives) and playback position survive a restart.
+- Window position, volume, EQ gains, playlists (saved on every edit, each with
+  its own order and last track) and playback position survive a restart.
 
 ## Installation
 

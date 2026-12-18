@@ -22,9 +22,17 @@ pub const ART_SIZE: f32 = 350.0;
 pub const SPECTRUM_HEIGHT: f32 = 197.0;
 pub const ART_GAP: f32 = 48.0;
 
-pub const PANEL_HEIGHT: f32 = 444.0;
+/// The panel height leaves the tab strip its space: the header and the ten
+/// visible rows need 407px, and the strip takes the rest of the panel's spare
+/// room so the now-playing row below stays in its design-frame place.
+pub const PANEL_HEIGHT: f32 = 412.0;
 pub const ROW_HEIGHT: f32 = 37.0;
 pub const VISIBLE_ROWS: usize = 10;
+
+pub const TABS_HEIGHT: f32 = 26.0;
+pub const TABS_GAP: f32 = 6.0;
+pub const TAB_WIDTH: f32 = 140.0;
+pub const TAB_CLOSE_SIZE: f32 = 14.0;
 pub const SCROLLBAR_WIDTH: f32 = 6.0;
 pub const SCROLLBAR_TOP: f32 = 27.0;
 pub const SCROLLBAR_THUMB_HEIGHT: f32 = 25.0;
@@ -240,6 +248,16 @@ mod tests {
         assert!(panel.r == panel.g && panel.g == panel.b, "panel is neutral");
         assert!(panel.r < 0.95, "panel {}", panel.r);
         assert!(panel.a < 0.6, "alpha {}", panel.a);
+    }
+
+    /// The tab strip is paid for out of the panel's spare strip: the header
+    /// plus ten rows still fit, and the main column does not grow.
+    #[test]
+    fn the_tab_strip_leaves_room_for_the_track_rows() {
+        let rows = ROW_HEIGHT * (VISIBLE_ROWS as f32 + 1.0);
+        assert!(PANEL_HEIGHT >= rows, "panel {PANEL_HEIGHT} rows {rows}");
+        // 444px was the panel's design-frame height before the strip existed.
+        assert!(TABS_HEIGHT + TABS_GAP + PANEL_HEIGHT <= 444.0);
     }
 
     /// The slider thumb is an opaque grey, never pure white or black, so it

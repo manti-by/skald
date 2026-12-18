@@ -25,8 +25,10 @@ Shortcuts, the state format and the supported formats. Installation is in
 | Nudge a focused bar | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` | `←` / `→` and `PageUp` / `PageDown`, bounds with `Home` / `End` |
 | Type an exact value | click the percentage or the elapsed time, then `Enter` | click the percentage or the elapsed time, then `Enter` |
 | Edit a track's metadata | right-click the row | right-click the row |
+| Rename a playlist tab | right-click the tab | right-click the tab |
+| Reorder playlist tabs | drag a tab | drag a tab |
 | Close the equalizer or About | `Esc` or click outside | `Esc` or click outside |
-| Close the row menu or the metadata editor | `Esc` | `Esc` |
+| Close a row or tab menu, the metadata editor or the rename modal | `Esc` | `Esc` |
 | Quit | `Cmd+Q` | `Ctrl+Q` |
 
 Removing a row never deletes the file. Missing files are dropped from the
@@ -44,6 +46,31 @@ whole selection moves together, keeping its order.
 the files on disk. Every playlist change is saved to `state.json`, so the order
 survives a restart. A drag can only move a row within the ten visible rows;
 scroll the list first to reach a row further away.
+
+## Playlist tabs
+
+A strip of playlist tabs sits above the track list. A fresh install has one
+tab, **Default**, and there is always at least one: closing the last tab leaves
+an empty **Default** behind.
+
+- **+** right after the tabs adds an empty playlist and opens it.
+- The close button on a tab deletes that tab's playlist. The rows stay on disk;
+  only the playlist goes away.
+- Right-click a tab and pick **Rename** to open a small modal with the tab's
+  name in a field. Type the new name, then `Enter` or **Save**; **Cancel**, the
+  close dot or `Esc` closes the modal without changing anything, and an empty
+  name keeps the old one.
+- Drag a tab along the strip to reorder the tabs: a hairline shows where it
+  will land.
+
+Adding files or folders from the File menu or by dragging them onto the window
+always fills the active tab, and new tracks go to its end. Each playlist keeps
+its own rows, order, selection, last track and last playback position. At
+launch every playlist comes back in the order it was left in. Switching tabs
+stops playback and restores that tab's last track, paused, where it was left.
+
+Tabs are a fixed width; more tabs than fit across the strip are cut off at the
+right edge and cannot be scrolled to yet. Close a tab to reveal the next one.
 
 ## Editing metadata
 
@@ -130,15 +157,27 @@ each clamped to ±6 dB. On Linux the config directory honours
 
 ```json
 {
-  "tracks": [
-    "/Users/me/Music/Album/01 - Track.flac",
-    "/Users/me/Music/Album/02 - Track.mp3"
+  "playlists": [
+    {
+      "name": "Default",
+      "tracks": [
+        "/Users/me/Music/Album/01 - Track.flac",
+        "/Users/me/Music/Album/02 - Track.mp3"
+      ],
+      "last_track": "/Users/me/Music/Album/01 - Track.flac",
+      "last_position_ms": 48250
+    }
   ],
-  "last_track": "/Users/me/Music/Album/01 - Track.flac",
-  "last_position_ms": 48250
+  "active": 0
 }
 ```
 
 Only file paths are stored; the tags are read again at startup. Paths that no
-longer exist are skipped. The last track and position are restored on launch,
-paused, so the player never starts making noise by itself.
+longer exist are skipped. The `tracks` array order is the playlist order and is
+restored as saved. `active` is the index of the open tab. The last track and
+position of each playlist are restored on launch, paused, so the player never
+starts making noise by itself.
+
+A `state.json` written before playlist tabs existed — a flat `tracks` list
+beside `last_track` and `last_position_ms` — is migrated into a single
+**Default** playlist on first load, and those old keys are no longer written.

@@ -262,6 +262,19 @@ pub fn scan(inputs: &[PathBuf]) -> Vec<Track> {
     tracks
 }
 
+/// Reads every path in the order given, for restoring a saved playlist. A file
+/// that fails to parse is skipped with a warning; the rest keep their order.
+pub fn read_tracks(paths: &[PathBuf]) -> Vec<Track> {
+    let mut tracks = Vec::with_capacity(paths.len());
+    for path in paths {
+        match read_track(path) {
+            Ok(track) => tracks.push(track),
+            Err(error) => log::warn!("skipping {}: {error:#}", path.display()),
+        }
+    }
+    tracks
+}
+
 fn open_format(path: &Path) -> Result<(Box<dyn FormatReader>, Option<CodecParameters>)> {
     let file = fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
@@ -544,6 +557,49 @@ mod tests {
         assert!(tracks.iter().all(|track| track.codec == "WAV"));
         assert!(tracks.iter().all(|track| track.duration > 0.9));
         assert!(tracks.iter().any(|track| track.title == "one"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_reads_the_saved_order_and_skips_broken_files() {
+        let dir = temp_dir("restore");
+        let first = dir.join("b.wav");
+        let second = dir.join("a.wav");
+        let broken = dir.join("broken.mp3");
+        write_wav(&first, 1);
+        write_wav(&second, 1);
+        fs::write(&broken, b"nope").unwrap();
+
+        let tracks = read_tracks(&[first, broken, second]);
+        let titles: Vec<_> = tracks.iter().map(|track| track.title.as_str()).collect();
+        assert_eq!(titles, vec!["b", "a"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_drops_missing_paths_and_directories_without_emptying_the_list() {
+        let dir = temp_dir("restore-missing");
+        let a = dir.join("a.wav");
+        let c = dir.join("c.wav");
+        let gone = dir.join("gone.wav");
+        let folder = dir.join("folder");
+        write_wav(&a, 1);
+        write_wav(&c, 1);
+        fs::create_dir_all(&folder).unwrap();
+
+        let paths: Vec<_> = read_tracks(&[c.clone(), gone, a.clone()])
+            .into_iter()
+            .map(|track| track.path)
+            .collect();
+        assert_eq!(paths, vec![c.clone(), a.clone()]);
+
+        let paths: Vec<_> = read_tracks(&[c.clone(), folder, a.clone()])
+            .into_iter()
+            .map(|track| track.path)
+            .collect();
+        assert_eq!(paths, vec![c, a]);
 
         let _ = fs::remove_dir_all(&dir);
     }
