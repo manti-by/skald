@@ -1,9 +1,10 @@
 //! On-disk settings and playlist state.
 //!
 //! Skald keeps two JSON files in [`config_dir`]: `settings.json` (window,
-//! volume, equalizer) and `state.json` (playlist and last playback position).
-//! Both are created on first run and written through a temporary file followed
-//! by a rename so an interrupted write can never truncate the previous copy.
+//! volume, equalizer) and `state.json` (the playlists and the last playback
+//! position). Both are created on first run and written through a temporary
+//! file followed by a rename so an interrupted write can never truncate the
+//! previous copy.
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,10 @@ use std::path::{Path, PathBuf};
 pub const EQ_BANDS: usize = 5;
 pub const MIN_VOLUME: f32 = 0.0;
 pub const MAX_VOLUME: f32 = 1.0;
+
+/// Name of the playlist a fresh install starts with, and of the one an older
+/// single-playlist `state.json` migrates into.
+pub const DEFAULT_PLAYLIST_NAME: &str = "Default";
 
 /// Directory that owns both JSON files.
 ///
@@ -117,9 +122,12 @@ impl Settings {
     }
 }
 
-/// `state.json`.
+/// One saved playlist. `tracks` is ordered: the array order is the playlist
+/// order, and restore reads the paths back in the order they are written.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct PlayerState {
+pub struct PlaylistState {
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub tracks: Vec<PathBuf>,
     #[serde(default)]
@@ -128,10 +136,28 @@ pub struct PlayerState {
     pub last_position_ms: u64,
 }
 
+/// `state.json`: every playlist in tab order and the index of the active one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlayerState {
+    #[serde(default)]
+    pub playlists: Vec<PlaylistState>,
+    #[serde(default)]
+    pub active: usize,
+    /// The single-playlist fields from files written before playlist tabs
+    /// existed. [`PlayerState::normalize`] folds them into a `Default` playlist;
+    /// they are never written back.
+    #[serde(default, skip_serializing)]
+    pub tracks: Vec<PathBuf>,
+    #[serde(default, skip_serializing)]
+    pub last_track: Option<PathBuf>,
+    #[serde(default, skip_serializing)]
+    pub last_position_ms: u64,
+}
+
 impl PlayerState {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("state.json");
-        match fs::read_to_string(&path) {
+        let mut state = match fs::read_to_string(&path) {
             Ok(contents) => match serde_json::from_str::<Self>(&contents) {
                 Ok(state) => state,
                 Err(error) => {
@@ -144,11 +170,38 @@ impl PlayerState {
                 log::warn!("could not read {}: {error}", path.display());
                 Self::default()
             }
-        }
+        };
+        state.normalize();
+        state
     }
 
     pub fn save(&self, dir: &Path) -> Result<()> {
-        write_json_atomic(&dir.join("state.json"), self)
+        let mut state = self.clone();
+        state.normalize();
+        write_json_atomic(&dir.join("state.json"), &state)
+    }
+
+    /// Folds a pre-tab `state.json` into one `Default` playlist, guarantees at
+    /// least one playlist, and keeps `active` inside the list.
+    pub fn normalize(&mut self) {
+        if self.playlists.is_empty() {
+            self.playlists.push(PlaylistState {
+                name: DEFAULT_PLAYLIST_NAME.to_string(),
+                tracks: std::mem::take(&mut self.tracks),
+                last_track: self.last_track.take(),
+                last_position_ms: self.last_position_ms,
+            });
+        }
+        self.tracks.clear();
+        self.last_track = None;
+        self.last_position_ms = 0;
+        for playlist in &mut self.playlists {
+            playlist.name = playlist.name.trim().to_string();
+            if playlist.name.is_empty() {
+                playlist.name = DEFAULT_PLAYLIST_NAME.to_string();
+            }
+        }
+        self.active = self.active.min(self.playlists.len() - 1);
     }
 }
 
@@ -213,12 +266,19 @@ mod tests {
         assert!(dir.join("settings.json").is_file());
         assert!(dir.join("state.json").is_file());
 
-        let settings: Settings =
-            serde_json::from_str(&fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+        let settings_raw = fs::read_to_string(dir.join("settings.json")).unwrap();
+        let settings: Settings = serde_json::from_str(&settings_raw).unwrap();
         assert_eq!(settings, Settings::default());
+        let settings_lower = settings_raw.to_lowercase();
+        assert!(!settings_lower.contains("playlist"));
+        assert!(!settings_lower.contains("\"tracks\""));
         let state: PlayerState =
             serde_json::from_str(&fs::read_to_string(dir.join("state.json")).unwrap()).unwrap();
-        assert_eq!(state, PlayerState::default());
+        assert_eq!(state.playlists.len(), 1);
+        assert_eq!(state.playlists[0].name, DEFAULT_PLAYLIST_NAME);
+        assert!(state.playlists[0].tracks.is_empty());
+        assert_eq!(state.active, 0);
+        assert_eq!(PlayerState::load(&dir), state);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -269,7 +329,9 @@ mod tests {
         assert_eq!(Settings::load(&dir), Settings::default());
 
         fs::write(dir.join("state.json"), b"[1, 2, 3]").unwrap();
-        assert_eq!(PlayerState::load(&dir), PlayerState::default());
+        let state = PlayerState::load(&dir);
+        assert_eq!(state.playlists.len(), 1);
+        assert_eq!(state.playlists[0].name, DEFAULT_PLAYLIST_NAME);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -278,19 +340,153 @@ mod tests {
     fn state_round_trip() {
         let dir = temp_dir("state");
         let state = PlayerState {
-            tracks: vec![
-                PathBuf::from("/music/a.flac"),
-                PathBuf::from("/music/b.mp3"),
+            playlists: vec![
+                PlaylistState {
+                    name: "Default".to_string(),
+                    tracks: vec![
+                        PathBuf::from("/music/a.flac"),
+                        PathBuf::from("/music/b.mp3"),
+                    ],
+                    last_track: Some(PathBuf::from("/music/a.flac")),
+                    last_position_ms: 48_250,
+                },
+                PlaylistState {
+                    name: "Road trip".to_string(),
+                    tracks: vec![PathBuf::from("/music/c.wav")],
+                    last_track: None,
+                    last_position_ms: 0,
+                },
             ],
-            last_track: Some(PathBuf::from("/music/a.flac")),
-            last_position_ms: 48_250,
+            active: 1,
+            ..Default::default()
         };
         state.save(&dir).unwrap();
         assert_eq!(PlayerState::load(&dir), state);
 
         let json = fs::read_to_string(dir.join("state.json")).unwrap();
         assert!(json.contains("\"last_position_ms\": 48250"));
-        assert!(json.contains("\"tracks\""));
+        let saved: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(saved.get("playlists").is_some());
+        assert!(saved.get("tracks").is_none());
+        assert!(saved.get("last_track").is_none());
+        assert_eq!(saved["playlists"][0]["tracks"][0], "/music/a.flac");
+        assert_eq!(saved["active"], 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pre_tab_state_migrates_into_one_default_playlist() {
+        let dir = temp_dir("legacy-state");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("state.json"),
+            br#"{
+                "tracks": ["/music/b.flac", "/music/a.flac"],
+                "last_track": "/music/a.flac",
+                "last_position_ms": 1500
+            }"#,
+        )
+        .unwrap();
+
+        let state = PlayerState::load(&dir);
+        assert_eq!(state.playlists.len(), 1);
+        assert_eq!(state.playlists[0].name, DEFAULT_PLAYLIST_NAME);
+        assert_eq!(
+            state.playlists[0].tracks,
+            vec![
+                PathBuf::from("/music/b.flac"),
+                PathBuf::from("/music/a.flac")
+            ]
+        );
+        assert_eq!(
+            state.playlists[0].last_track,
+            Some(PathBuf::from("/music/a.flac"))
+        );
+        assert_eq!(state.playlists[0].last_position_ms, 1500);
+        assert_eq!(state.active, 0);
+
+        // Saving writes the new shape only.
+        state.save(&dir).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dir.join("state.json")).unwrap()).unwrap();
+        assert!(saved.get("playlists").is_some());
+        assert!(saved.get("active").is_some());
+        assert!(saved.get("tracks").is_none());
+        assert!(saved.get("last_track").is_none());
+        assert!(saved.get("last_position_ms").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn normalize_clamps_the_active_tab_and_fills_blank_names() {
+        let mut state = PlayerState {
+            playlists: vec![
+                PlaylistState {
+                    name: "  ".to_string(),
+                    ..Default::default()
+                },
+                PlaylistState {
+                    name: "  Mix  ".to_string(),
+                    ..Default::default()
+                },
+            ],
+            active: 9,
+            ..Default::default()
+        };
+        state.normalize();
+        assert_eq!(state.active, 1);
+        assert_eq!(state.playlists[0].name, DEFAULT_PLAYLIST_NAME);
+        assert_eq!(state.playlists[1].name, "Mix");
+
+        let mut empty = PlayerState::default();
+        empty.normalize();
+        assert_eq!(empty.playlists.len(), 1);
+        assert_eq!(empty.active, 0);
+    }
+
+    #[test]
+    fn empty_and_out_of_range_state_normalizes_to_a_usable_playlist_list() {
+        let dir = temp_dir("normalize-empty");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("state.json"), br#"{"playlists": [], "active": 0}"#).unwrap();
+        let empty = PlayerState::load(&dir);
+        assert_eq!(empty.playlists.len(), 1);
+        assert_eq!(empty.playlists[0].name, DEFAULT_PLAYLIST_NAME);
+        assert!(empty.playlists[0].tracks.is_empty());
+        assert_eq!(empty.active, 0);
+
+        fs::write(
+            dir.join("state.json"),
+            br#"{
+                "playlists": [
+                    {"name": "Default", "tracks": ["/music/z.flac"]},
+                    {"name": "Road", "tracks": []}
+                ],
+                "active": 7
+            }"#,
+        )
+        .unwrap();
+        let clamped = PlayerState::load(&dir);
+        assert_eq!(clamped.playlists.len(), 2);
+        assert!(clamped.active < clamped.playlists.len());
+        assert!(clamped.playlists.iter().all(|playlist| !playlist.name.trim().is_empty()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_an_empty_playlist_list_round_trips_as_one_default() {
+        let dir = temp_dir("save-empty");
+        let emptied = PlayerState::default();
+        emptied.save(&dir).unwrap();
+
+        let loaded = PlayerState::load(&dir);
+        assert_eq!(loaded.playlists.len(), 1);
+        assert_eq!(loaded.playlists[0].name, DEFAULT_PLAYLIST_NAME);
+        assert!(loaded.playlists[0].tracks.is_empty());
+        assert_eq!(loaded.active, 0);
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -298,12 +494,46 @@ mod tests {
     #[test]
     fn atomic_write_leaves_no_temp_file() {
         let dir = temp_dir("atomic");
-        PlayerState::default().save(&dir).unwrap();
-        let names: Vec<_> = fs::read_dir(&dir)
+        let first = PlayerState {
+            playlists: vec![
+                PlaylistState {
+                    name: "Default".to_string(),
+                    tracks: vec![PathBuf::from("/music/a.flac")],
+                    ..Default::default()
+                },
+                PlaylistState {
+                    name: "Road".to_string(),
+                    tracks: vec![PathBuf::from("/music/b.wav")],
+                    ..Default::default()
+                },
+            ],
+            active: 1,
+            ..Default::default()
+        };
+        first.save(&dir).unwrap();
+
+        let second = PlayerState {
+            playlists: vec![PlaylistState {
+                name: "Focus".to_string(),
+                tracks: vec![PathBuf::from("/music/c.mp3")],
+                ..Default::default()
+            }],
+            active: 0,
+            ..Default::default()
+        };
+        second.save(&dir).unwrap();
+
+        let mut names: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
             .collect();
+        names.sort();
         assert_eq!(names, vec!["state.json".to_string()]);
+        assert!(!dir.join("state.json.tmp").exists());
+
+        let loaded = PlayerState::load(&dir);
+        assert_eq!(loaded, second);
+        assert_ne!(loaded, first);
 
         let _ = fs::remove_dir_all(&dir);
     }

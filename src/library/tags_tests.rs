@@ -1,12 +1,17 @@
-//! Tests for the metadata editor's read/write surface (MNT-347).
+//! Tests for the metadata editor's read/write surface (MNT-347), plus the
+//! CH-25 playlist restore path.
 //!
-//! The public symbols are `library::tags::{Metadata, Snapshot, CoverEdit,
-//! read, write}`. The plan's "add" and "replace" cover actions map to
-//! `CoverEdit::Set`, "delete" to `CoverEdit::Remove`, and "keep" to
+//! The metadata public symbols are `library::tags::{Metadata, Snapshot,
+//! CoverEdit, read, write}`. The plan's "add" and "replace" cover actions map
+//! to `CoverEdit::Set`, "delete" to `CoverEdit::Remove`, and "keep" to
 //! `CoverEdit::Keep`.
+//!
+//! For CH-25 the plan's expected `library::restore_tracks(paths: &[PathBuf])`
+//! is implemented as `library::read_tracks(paths: &[PathBuf]) -> Vec<Track>`;
+//! the tests below bind to that real symbol and keep the plan's assertions.
 
 use super::{
-    collect_audio_paths, load_cover, read_track, scan,
+    collect_audio_paths, load_cover, read_track, read_tracks, scan,
     tags::{self, CoverEdit, Metadata},
 };
 use image::{ImageBuffer, ImageFormat, Rgba, RgbaImage};
@@ -1567,6 +1572,175 @@ fn cover_add_refuses_unsupported_or_corrupt_image_without_damage() {
         assert_eq!(after_track.codec, before_track.codec);
         assert_eq!(flac_picture_types(&path).len(), 1, "{label}");
     }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------- CH-25 restore
+
+fn restored_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
+    read_tracks(paths)
+        .into_iter()
+        .map(|track| track.path)
+        .collect()
+}
+
+#[test]
+fn ch25_restoring_a_playlist_keeps_the_saved_order_instead_of_sorting_it() {
+    let dir = temp_dir("ch25-restore-order");
+    let a = dir.join("a.wav");
+    let b = dir.join("b.wav");
+    let c = dir.join("c.wav");
+    write_wav(&a, 1);
+    write_wav(&b, 1);
+    write_wav(&c, 1);
+
+    let saved = vec![c.clone(), a.clone(), b.clone()];
+    let restored = restored_paths(&saved);
+    assert_eq!(restored, saved);
+
+    let scanned = collect_audio_paths(std::slice::from_ref(&dir));
+    assert_eq!(scanned, vec![a.clone(), b.clone(), c.clone()]);
+    assert_ne!(
+        restored, scanned,
+        "restoring a playlist must not re-sort it through the folder scan"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ch25_restoring_a_playlist_drops_missing_paths_and_keeps_survivors_in_order() {
+    let dir = temp_dir("ch25-restore-missing");
+    let a = dir.join("a.wav");
+    let c = dir.join("c.wav");
+    write_wav(&a, 1);
+    write_wav(&c, 1);
+    let gone = dir.join("gone.wav");
+    let folder = dir.join("folder");
+    fs::create_dir_all(&folder).unwrap();
+
+    assert_eq!(
+        restored_paths(&[c.clone(), gone, a.clone()]),
+        vec![c.clone(), a.clone()]
+    );
+    assert_eq!(
+        restored_paths(&[c.clone(), folder, a.clone()]),
+        vec![c, a],
+        "a directory in the saved list is skipped without emptying the playlist"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ch25_restoring_a_playlist_skips_unreadable_files_without_aborting() {
+    let dir = temp_dir("ch25-restore-broken");
+    let broken = dir.join("broken.mp3");
+    let a = dir.join("a.wav");
+    fs::write(&broken, b"garbage bytes").unwrap();
+    write_wav(&a, 1);
+
+    assert_eq!(
+        restored_paths(&[broken, a.clone()]),
+        vec![a],
+        "an unreadable file is skipped and the rest of the playlist survives"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ch25_each_playlist_restores_independently_and_can_share_a_path() {
+    use crate::settings::{PlayerState, PlaylistState};
+
+    let dir = temp_dir("ch25-restore-per-playlist");
+    let shared = dir.join("shared.wav");
+    let x = dir.join("x.wav");
+    let y = dir.join("y.wav");
+    write_wav(&shared, 1);
+    write_wav(&x, 1);
+    write_wav(&y, 1);
+
+    let first = vec![y.clone(), shared.clone(), x.clone()];
+    let second = vec![x.clone(), y.clone(), shared.clone()];
+    let state = PlayerState {
+        playlists: vec![
+            PlaylistState {
+                name: "Default".to_string(),
+                tracks: first.clone(),
+                ..Default::default()
+            },
+            PlaylistState {
+                name: "Road".to_string(),
+                tracks: second.clone(),
+                ..Default::default()
+            },
+        ],
+        active: 0,
+        ..Default::default()
+    };
+    state.save(&dir).unwrap();
+    let loaded = PlayerState::load(&dir);
+
+    let restored_first = restored_paths(&loaded.playlists[0].tracks);
+    let restored_second = restored_paths(&loaded.playlists[1].tracks);
+    assert_eq!(restored_first, first);
+    assert_eq!(restored_second, second);
+    assert_ne!(restored_first, restored_second);
+    assert!(restored_first.contains(&shared));
+    assert!(restored_second.contains(&shared));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ch25_an_empty_saved_playlist_stays_empty() {
+    use crate::settings::{PlayerState, PlaylistState};
+
+    let dir = temp_dir("ch25-restore-empty");
+    let a = dir.join("a.wav");
+    let c = dir.join("c.wav");
+    write_wav(&a, 1);
+    write_wav(&c, 1);
+
+    let state = PlayerState {
+        playlists: vec![
+            PlaylistState {
+                name: "Default".to_string(),
+                tracks: vec![c.clone(), a.clone()],
+                ..Default::default()
+            },
+            PlaylistState {
+                name: "Road".to_string(),
+                tracks: Vec::new(),
+                ..Default::default()
+            },
+        ],
+        active: 0,
+        ..Default::default()
+    };
+    state.save(&dir).unwrap();
+    let loaded = PlayerState::load(&dir);
+
+    assert!(loaded.playlists[1].tracks.is_empty());
+    assert!(restored_paths(&loaded.playlists[1].tracks).is_empty());
+    assert_eq!(restored_paths(&loaded.playlists[0].tracks), vec![c, a]);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ch25_scan_skips_a_broken_file_without_aborting_the_import() {
+    let dir = temp_dir("ch25-scan-broken");
+    let valid = dir.join("valid.wav");
+    let broken = dir.join("broken.mp3");
+    write_wav(&valid, 1);
+    fs::write(&broken, b"not an mp3").unwrap();
+
+    let tracks = scan(std::slice::from_ref(&dir));
+    let paths: Vec<_> = tracks.into_iter().map(|track| track.path).collect();
+    assert_eq!(paths, vec![valid]);
 
     let _ = fs::remove_dir_all(&dir);
 }
