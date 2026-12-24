@@ -12,9 +12,9 @@ use crate::actions::{
 use crate::library::tags::{self, CoverEdit, Metadata};
 use crate::library::{self, Track, format_clock};
 use crate::player::{Event, Player};
-use crate::settings::{self, PlayerState, Settings, WindowState};
+use crate::settings::{self, PlayerState, PlaylistState, Settings, WindowState};
 use crate::ui::eq_overlay::gain_at_window_y;
-use crate::ui::metadata_overlay::FIELD_LABELS;
+use crate::ui::metadata_overlay::{FIELD_LABELS, apply_text_key};
 use crate::ui::now_playing::{
     CLOCK_EDIT_MAX, SEEK_PAGE, SEEK_STEP, Step, VOLUME_EDIT_MAX, VOLUME_PAGE, VOLUME_STEP,
     VOLUME_WIDTH, apply_step, edit_text, fraction_at, main_x, parse_clock, parse_volume_percent,
@@ -62,6 +62,49 @@ pub struct RowMenu {
     pub position: Point<Pixels>,
 }
 
+/// One playlist tab. The active tab keeps its rows in [`SkaldApp`]'s own
+/// fields and only stores its name here; an inactive tab keeps its whole view
+/// state parked in this struct.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Playlist {
+    pub name: String,
+    pub tracks: Vec<Track>,
+    pub selected: HashSet<usize>,
+    pub current: Option<usize>,
+    pub scroll: usize,
+    pub position: f64,
+}
+
+impl Playlist {
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+}
+
+/// The right-click popup on a playlist tab: the tab it belongs to and where the
+/// pointer opened it, in window coordinates.
+pub struct TabMenu {
+    pub index: usize,
+    pub position: Point<Pixels>,
+}
+
+/// The rename form: the tab being renamed and the name being typed.
+pub struct PlaylistRename {
+    pub index: usize,
+    pub text: String,
+}
+
+/// What `startup` read back for one playlist: its rows in saved order and the
+/// track and position it was left on.
+struct RestoredPlaylist {
+    last_track: Option<PathBuf>,
+    last_position_ms: u64,
+    tracks: Vec<Track>,
+}
+
 /// The metadata form: the row it edits, the fields being typed into, the
 /// pending cover change and the preview of the cover slot.
 pub struct MetadataEditor {
@@ -82,6 +125,10 @@ pub struct SkaldApp {
     pub(crate) current: Option<usize>,
     pub(crate) scroll: usize,
     pub(crate) position: f64,
+    /// Every playlist tab in order. Entry `active` only carries the current
+    /// tab's name: its rows live in the fields above until `park_active` runs.
+    pub(crate) playlists: Vec<Playlist>,
+    pub(crate) active: usize,
     pub(crate) settings: Settings,
     pub(crate) player: Option<Player>,
     pub(crate) paused: bool,
@@ -93,7 +140,9 @@ pub struct SkaldApp {
     pub(crate) luminance: Option<f32>,
     pub(crate) overlay: Option<Overlay>,
     pub(crate) row_menu: Option<RowMenu>,
+    pub(crate) tab_menu: Option<TabMenu>,
     pub(crate) editor: Option<MetadataEditor>,
+    pub(crate) rename: Option<PlaylistRename>,
     pub(crate) drag: Option<Slider>,
     pub(crate) slider_hover: Option<Slider>,
     pub(crate) slider_focus: Option<Slider>,
@@ -102,6 +151,7 @@ pub struct SkaldApp {
     pub(crate) slider_edit_fresh: bool,
     pub(crate) eq_drag: Option<usize>,
     pub(crate) drop_slot: Option<usize>,
+    pub(crate) tab_drop_slot: Option<usize>,
     pending_collapse: Option<usize>,
     pub(crate) loading: usize,
     pub(crate) settings_dirty: bool,
@@ -117,9 +167,7 @@ pub struct SkaldApp {
     editor_generation: u64,
     ticks: u64,
     ticking: bool,
-    pending_paths: Vec<PathBuf>,
-    pending_last: Option<PathBuf>,
-    pending_position: f64,
+    pending_playlists: Vec<PlaylistState>,
 }
 
 impl SkaldApp {
@@ -129,9 +177,26 @@ impl SkaldApp {
             log::warn!("could not create {}: {error:#}", config.display());
         }
         let settings = Settings::load(&config);
-        let state = PlayerState::load(&config);
-        let pending_paths: Vec<PathBuf> =
-            state.tracks.into_iter().filter(|p| p.is_file()).collect();
+        let PlayerState {
+            playlists: saved,
+            active,
+            ..
+        } = PlayerState::load(&config);
+        let mut playlists = Vec::with_capacity(saved.len());
+        let mut pending_playlists = Vec::with_capacity(saved.len());
+        for playlist in saved {
+            playlists.push(Playlist::named(playlist.name.clone()));
+            pending_playlists.push(PlaylistState {
+                name: playlist.name,
+                tracks: playlist
+                    .tracks
+                    .into_iter()
+                    .filter(|path| path.is_file())
+                    .collect(),
+                last_track: playlist.last_track,
+                last_position_ms: playlist.last_position_ms,
+            });
+        }
 
         Self {
             tracks: Vec::new(),
@@ -139,6 +204,8 @@ impl SkaldApp {
             current: None,
             scroll: 0,
             position: 0.0,
+            playlists,
+            active,
             settings,
             player: None,
             paused: true,
@@ -153,7 +220,9 @@ impl SkaldApp {
             luminance: None,
             overlay: None,
             row_menu: None,
+            tab_menu: None,
             editor: None,
+            rename: None,
             drag: None,
             slider_hover: None,
             slider_focus: None,
@@ -162,6 +231,7 @@ impl SkaldApp {
             slider_edit_fresh: false,
             eq_drag: None,
             drop_slot: None,
+            tab_drop_slot: None,
             pending_collapse: None,
             loading: 0,
             settings_dirty: false,
@@ -174,21 +244,76 @@ impl SkaldApp {
             editor_generation: 0,
             ticks: 0,
             ticking: false,
-            pending_paths,
-            pending_last: state.last_track,
-            pending_position: state.last_position_ms as f64 / 1000.0,
+            pending_playlists,
         }
     }
 
-    /// Restores the saved playlist and the last track. Called once the view is
-    /// attached to a window, so background tasks can report back.
+    /// Restores every saved playlist and the last track of each, in the order
+    /// the paths were saved. Called once the view is attached to a window, so
+    /// background tasks can report back.
     pub(crate) fn startup(&mut self, cx: &mut Context<Self>) {
-        let paths = std::mem::take(&mut self.pending_paths);
-        if paths.is_empty() {
+        let pending = std::mem::take(&mut self.pending_playlists);
+        if pending.iter().all(|playlist| playlist.tracks.is_empty()) {
             return;
         }
-        let restore = Some((self.pending_last.take(), self.pending_position));
-        self.import_paths(paths, restore, cx);
+        self.loading += 1;
+        cx.spawn(async move |this, cx| {
+            let restored = cx
+                .background_executor()
+                .spawn(async move {
+                    pending
+                        .into_iter()
+                        .map(|playlist| RestoredPlaylist {
+                            tracks: library::read_tracks(&playlist.tracks),
+                            last_track: playlist.last_track,
+                            last_position_ms: playlist.last_position_ms,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.finish_restore(restored, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Fills each playlist from what `startup` read back and restores the
+    /// remembered track of each.
+    fn finish_restore(&mut self, restored: Vec<RestoredPlaylist>, cx: &mut Context<Self>) {
+        let mut restored_any = false;
+        for (index, entry) in restored.into_iter().enumerate() {
+            if index >= self.playlists.len() {
+                break;
+            }
+            let RestoredPlaylist {
+                last_track,
+                last_position_ms,
+                tracks,
+            } = entry;
+            restored_any |= !tracks.is_empty();
+            let position = last_position_ms as f64 / 1000.0;
+            let last_index = last_track
+                .and_then(|path| tracks.iter().position(|track| track.path == path))
+                .or((!tracks.is_empty()).then_some(0));
+            if index == self.active {
+                self.tracks = tracks;
+                if let Some(current) = last_index {
+                    self.set_current(current, cx);
+                    self.position = position.max(0.0);
+                }
+            } else {
+                let playlist = &mut self.playlists[index];
+                playlist.tracks = tracks;
+                playlist.current = last_index;
+                playlist.position = position.max(0.0);
+            }
+        }
+        self.loading = self.loading.saturating_sub(1);
+        if restored_any {
+            self.save_state();
+        }
+        cx.notify();
     }
 
     pub(crate) fn palette(&self) -> Palette {
@@ -228,8 +353,15 @@ impl SkaldApp {
         if self.row_menu.take().is_some() {
             closed = true;
         }
+        if self.tab_menu.take().is_some() {
+            closed = true;
+        }
         if self.editor.is_some() {
             self.close_editor(cx);
+            closed = true;
+        }
+        if self.rename.is_some() {
+            self.close_rename(cx);
             closed = true;
         }
         if closed {
@@ -437,6 +569,7 @@ impl SkaldApp {
         cx.notify();
 
         let generation = self.editor_generation;
+        let target = self.active;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -450,12 +583,22 @@ impl SkaldApp {
                 match result {
                     Ok(track) => {
                         // The file changed on disk, so the row and the cover
-                        // follow it even if the form was closed mid-write.
-                        if index < this.tracks.len() && this.tracks[index].path == shown_path {
+                        // follow it even if the form was closed mid-write. A
+                        // tab switch mid-write parks the row in the playlist
+                        // the edit started on.
+                        let active_row =
+                            index < this.tracks.len() && this.tracks[index].path == shown_path;
+                        if this.active == target && active_row {
                             this.tracks[index] = track;
                             if this.current == Some(index) {
                                 this.load_cover(cx);
                             }
+                        } else if this.active != target
+                            && let Some(playlist) = this.playlists.get_mut(target)
+                            && index < playlist.tracks.len()
+                            && playlist.tracks[index].path == shown_path
+                        {
+                            playlist.tracks[index] = track;
                         }
                         if same_editor {
                             this.close_editor(cx);
@@ -476,6 +619,232 @@ impl SkaldApp {
             });
         })
         .detach();
+    }
+
+    // --------------------------------------------------------------- playlists
+
+    /// Moves the live rows into the active playlist's slot, so `playlists` can
+    /// be mutated. The name stays in `playlists[active]` throughout.
+    fn park_active(&mut self) {
+        let slot = &mut self.playlists[self.active];
+        slot.tracks = std::mem::take(&mut self.tracks);
+        slot.selected = std::mem::take(&mut self.selected);
+        slot.current = self.current.take();
+        slot.scroll = self.scroll;
+        self.scroll = 0;
+        slot.position = self.position;
+        self.position = 0.0;
+    }
+
+    /// Moves the active playlist's slot back into the live fields.
+    fn load_active(&mut self) {
+        let slot = &mut self.playlists[self.active];
+        self.tracks = std::mem::take(&mut slot.tracks);
+        self.selected = std::mem::take(&mut slot.selected);
+        self.current = slot.current.take();
+        self.scroll = slot.scroll;
+        slot.scroll = 0;
+        self.position = slot.position;
+        slot.position = 0.0;
+        self.pending_collapse = None;
+    }
+
+    /// Silences audio and forgets the loaded track, so the next playlist starts
+    /// paused with its remembered track and position.
+    ///
+    /// `Player::stop` terminates the decode thread for good, which would leave
+    /// every later `play` on a dropped channel; pausing keeps the thread alive
+    /// and the next `play` flushes the ring and opens the new track.
+    fn stop_playback(&mut self, cx: &mut Context<Self>) {
+        if let Some(player) = &self.player {
+            player.pause();
+        }
+        self.loaded = false;
+        self.paused = true;
+        self.clear_spectrum(cx);
+    }
+
+    pub(crate) fn activate_playlist(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index == self.active || index >= self.playlists.len() {
+            return;
+        }
+        self.park_active();
+        self.active = index;
+        self.load_active();
+        self.stop_playback(cx);
+        self.load_cover(cx);
+        self.save_state();
+        cx.notify();
+    }
+
+    pub(crate) fn add_playlist(&mut self, cx: &mut Context<Self>) {
+        let names: Vec<String> = self
+            .playlists
+            .iter()
+            .map(|playlist| playlist.name.clone())
+            .collect();
+        let name = next_playlist_name(&names);
+        self.park_active();
+        self.playlists.push(Playlist::named(name));
+        self.active = self.playlists.len() - 1;
+        self.load_active();
+        self.stop_playback(cx);
+        self.load_cover(cx);
+        self.save_state();
+        cx.notify();
+    }
+
+    pub(crate) fn close_playlist(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.playlists.len() {
+            return;
+        }
+        let was_active = index == self.active;
+        self.park_active();
+        self.playlists.remove(index);
+        if self.playlists.is_empty() {
+            self.playlists
+                .push(Playlist::named(settings::DEFAULT_PLAYLIST_NAME));
+            self.active = 0;
+        } else if index < self.active {
+            self.active -= 1;
+        } else if was_active {
+            self.active = self.active.min(self.playlists.len() - 1);
+        }
+        self.load_active();
+        if was_active {
+            self.stop_playback(cx);
+            self.load_cover(cx);
+        }
+        self.save_state();
+        cx.notify();
+    }
+
+    /// Moves the dragged tab to `slot`, where `slot` counts tabs in the current
+    /// order: zero is before the first tab and `playlists.len()` the end.
+    pub(crate) fn move_playlist(&mut self, from: usize, slot: usize, cx: &mut Context<Self>) {
+        let count = self.playlists.len();
+        if from >= count {
+            return;
+        }
+        let new_order = reorder_playlists(count, from, slot);
+        self.tab_drop_slot = None;
+        if new_order.iter().enumerate().all(|(step, row)| *row == step) {
+            // Dropped beside itself: nothing to write, but the hairline has to
+            // go away.
+            cx.notify();
+            return;
+        }
+
+        // `new_order[step]` is the tab that ends up at `step`; invert it so the
+        // active tab can be told where it went.
+        let mut moved_to = vec![usize::MAX; count];
+        for (step, row) in new_order.iter().enumerate() {
+            moved_to[*row] = step;
+        }
+
+        self.park_active();
+        let old = std::mem::take(&mut self.playlists);
+        self.playlists = new_order.iter().map(|row| old[*row].clone()).collect();
+        self.active = moved_to[self.active];
+        self.load_active();
+        self.save_state();
+        cx.notify();
+    }
+
+    /// Renames the playlist at `index`, ignoring a blank name. Returns whether
+    /// the tab changed.
+    pub(crate) fn rename_playlist(&mut self, index: usize, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() {
+            return false;
+        }
+        let Some(playlist) = self.playlists.get_mut(index) else {
+            return false;
+        };
+        if playlist.name == name {
+            return false;
+        }
+        playlist.name = name.to_string();
+        true
+    }
+
+    /// Opens the right-click popup for tab `index` at the pointer, kept inside
+    /// the window so neither edge can hide it.
+    pub(crate) fn open_tab_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if index >= self.playlists.len() || self.editor.is_some() || self.rename.is_some() {
+            return;
+        }
+        let viewport = window.viewport_size();
+        let max_x = (f32::from(viewport.width) - MENU_WIDTH).max(0.0);
+        let max_y = (f32::from(viewport.height) - MENU_HEIGHT).max(0.0);
+        let x = f32::from(position.x).clamp(0.0, max_x);
+        let y = f32::from(position.y).clamp(0.0, max_y);
+        self.tab_menu = Some(TabMenu {
+            index,
+            position: point(px(x), px(y)),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_tab_menu(&mut self, cx: &mut Context<Self>) {
+        if self.tab_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Opens the rename modal on the tab's current name.
+    pub(crate) fn open_rename(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(playlist) = self.playlists.get(index) else {
+            return;
+        };
+        self.tab_menu = None;
+        self.rename = Some(PlaylistRename {
+            index,
+            text: playlist.name.clone(),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_rename(&mut self, cx: &mut Context<Self>) {
+        if self.rename.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Writes the typed name to the tab. A blank name keeps the old one.
+    pub(crate) fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(rename) = self.rename.take() else {
+            return;
+        };
+        if self.rename_playlist(rename.index, &rename.text) {
+            self.save_state();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn handle_rename_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.alt {
+            return;
+        }
+        if key == "enter" {
+            self.commit_rename(cx);
+            return;
+        }
+        let Some(rename) = self.rename.as_mut() else {
+            return;
+        };
+        if let Some(next) = apply_text_key(&rename.text, key, event.keystroke.key_char.as_deref()) {
+            rename.text = next;
+            cx.notify();
+        }
     }
 
     // ---------------------------------------------------------------- playlist
@@ -1076,7 +1445,11 @@ impl SkaldApp {
     /// the field's key listener, so playlist and playback shortcuts check this
     /// and step aside, otherwise Backspace would delete rows mid-edit.
     pub(crate) fn shortcuts_blocked(&self) -> bool {
-        self.slider_edit.is_some() || self.editor.is_some() || self.row_menu.is_some()
+        self.slider_edit.is_some()
+            || self.editor.is_some()
+            || self.row_menu.is_some()
+            || self.tab_menu.is_some()
+            || self.rename.is_some()
     }
 
     pub(crate) fn set_eq_gain_at(
@@ -1113,8 +1486,7 @@ impl SkaldApp {
                 .map(|handle| handle.path().to_path_buf())
                 .collect();
             let _ = this.update(cx, |this, cx| {
-                let restore = None;
-                this.import_paths(paths, restore, cx);
+                this.import_paths(paths, cx);
             });
         })
         .detach();
@@ -1134,8 +1506,7 @@ impl SkaldApp {
                 .map(|handle| handle.path().to_path_buf())
                 .collect();
             let _ = this.update(cx, |this, cx| {
-                let restore = None;
-                this.import_paths(paths, restore, cx);
+                this.import_paths(paths, cx);
             });
         })
         .detach();
@@ -1247,17 +1618,12 @@ impl SkaldApp {
         .detach();
     }
 
-    fn import_paths(
-        &mut self,
-        inputs: Vec<PathBuf>,
-        restore: Option<(Option<PathBuf>, f64)>,
-        cx: &mut Context<Self>,
-    ) {
+    fn import_paths(&mut self, inputs: Vec<PathBuf>, cx: &mut Context<Self>) {
         if inputs.is_empty() {
             return;
         }
         self.loading += 1;
-        let restoring = restore.is_some();
+        let target = self.active;
         let mut seen: HashSet<PathBuf> = self
             .tracks
             .iter()
@@ -1270,25 +1636,29 @@ impl SkaldApp {
                 .spawn(async move { library::scan(&inputs) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                for track in scanned {
-                    if !seen.insert(path_key(&track.path)) {
-                        continue;
+                let fresh: Vec<Track> = scanned
+                    .into_iter()
+                    .filter(|track| seen.insert(path_key(&track.path)))
+                    .collect();
+                let added = !fresh.is_empty();
+
+                // The import lands in the playlist that was active when it
+                // started, even if the user switched tabs while it scanned.
+                if this.active == target {
+                    this.tracks.extend(fresh);
+                    if this.current.is_none() && !this.tracks.is_empty() {
+                        this.set_current(0, cx);
                     }
-                    this.tracks.push(track);
+                } else if let Some(playlist) = this.playlists.get_mut(target) {
+                    playlist.tracks.extend(fresh);
+                } else {
+                    log::warn!(
+                        "dropping {} imported tracks: the playlist was closed",
+                        fresh.len()
+                    );
                 }
                 this.loading = this.loading.saturating_sub(1);
-
-                if let Some((last, seconds)) = restore
-                    && let Some(index) = last
-                        .and_then(|path| this.tracks.iter().position(|track| track.path == path))
-                {
-                    this.set_current(index, cx);
-                    this.position = seconds.max(0.0);
-                }
-                if this.current.is_none() && !this.tracks.is_empty() {
-                    this.set_current(0, cx);
-                }
-                if restoring || !this.tracks.is_empty() {
+                if added {
                     this.save_state();
                 }
                 cx.notify();
@@ -1366,22 +1736,45 @@ impl SkaldApp {
 
     fn persist_state(&self) {
         let state = PlayerState {
-            tracks: self.tracks.iter().map(|track| track.path.clone()).collect(),
-            last_track: self
-                .current
-                .and_then(|index| self.tracks.get(index))
-                .map(|track| track.path.clone()),
-            last_position_ms: (self.position.max(0.0) * 1000.0) as u64,
+            playlists: self.saved_playlists(),
+            active: self.active,
+            ..Default::default()
         };
         if let Err(error) = state.save(&self.config) {
             log::warn!("could not save state: {error:#}");
         }
     }
 
-    /// Writes the playlist right away, so a one-shot edit survives even if the
-    /// process goes away before the next periodic flush. Only drops and imports
-    /// call this: a serialise plus fsync per key repeat would stall the UI
-    /// thread, so reorders and removals stay on the dirty flag.
+    /// Every playlist as it is saved, in tab order. The active tab comes from
+    /// the live fields, the others from their parked slot.
+    fn saved_playlists(&self) -> Vec<PlaylistState> {
+        let mut saved = Vec::with_capacity(self.playlists.len());
+        for (index, playlist) in self.playlists.iter().enumerate() {
+            let (tracks, current, position) = if index == self.active {
+                (self.tracks.as_slice(), self.current, self.position)
+            } else {
+                (
+                    playlist.tracks.as_slice(),
+                    playlist.current,
+                    playlist.position,
+                )
+            };
+            saved.push(PlaylistState {
+                name: playlist.name.clone(),
+                tracks: tracks.iter().map(|track| track.path.clone()).collect(),
+                last_track: current
+                    .and_then(|row| tracks.get(row))
+                    .map(|track| track.path.clone()),
+                last_position_ms: (position.max(0.0) * 1000.0) as u64,
+            });
+        }
+        saved
+    }
+
+    /// Writes the playlists right away, so a one-shot edit survives even if the
+    /// process goes away before the next periodic flush. Drops, imports and the
+    /// tab operations call this: a serialise plus fsync per key repeat would
+    /// stall the UI thread, so reorders and removals stay on the dirty flag.
     fn save_state(&mut self) {
         self.persist_state();
         self.state_dirty = false;
@@ -1458,6 +1851,10 @@ impl SkaldApp {
         // A drag that ended outside the list never reaches the drop handler.
         if self.drop_slot.is_some() && !cx.has_active_drag() {
             self.drop_slot = None;
+            dirty = true;
+        }
+        if self.tab_drop_slot.is_some() && !cx.has_active_drag() {
+            self.tab_drop_slot = None;
             dirty = true;
         }
         let mut events = Vec::new();
@@ -1573,13 +1970,26 @@ impl Render for SkaldApp {
         let palette = self.palette();
 
         let sidebar = self.render_sidebar(cx);
-        let main = div().relative().size_full().child(self.render_main(cx));
-
-        let main: AnyElement = if self.tracks.is_empty() && self.loading == 0 {
-            main.child(self.render_add_overlay(cx)).into_any_element()
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(self.render_main(cx));
+        // The empty-library card sits under the tabs, so the tab strip of an
+        // empty playlist stays clickable.
+        let body: AnyElement = if self.tracks.is_empty() && self.loading == 0 {
+            body.child(self.render_add_overlay(cx)).into_any_element()
         } else {
-            main.into_any_element()
+            body.into_any_element()
         };
+        let main: AnyElement = div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_playlist_tabs(cx))
+            .child(body)
+            .into_any_element();
 
         let mut root = div()
             .relative()
@@ -1608,7 +2018,9 @@ impl Render for SkaldApp {
                 cx.listener(|this, _, _, cx| this.end_slider_drag(cx)),
             )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if this.editor.is_some() {
+                if this.rename.is_some() {
+                    this.handle_rename_key(event, cx);
+                } else if this.editor.is_some() {
                     this.handle_editor_key(event, cx);
                 } else {
                     this.handle_slider_key(event, cx);
@@ -1686,7 +2098,7 @@ impl Render for SkaldApp {
                 }
             }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.import_paths(paths.paths().to_vec(), None, cx);
+                this.import_paths(paths.paths().to_vec(), cx);
             }))
             .on_action(|_: &crate::actions::Quit, _, cx| cx.quit());
 
@@ -1699,8 +2111,14 @@ impl Render for SkaldApp {
         if let Some(menu) = self.render_row_menu(cx) {
             root = root.child(menu);
         }
+        if let Some(menu) = self.render_tab_menu(cx) {
+            root = root.child(menu);
+        }
         if self.editor.is_some() {
             root = root.child(self.render_metadata_overlay(cx));
+        }
+        if self.rename.is_some() {
+            root = root.child(self.render_rename_overlay(cx));
         }
 
         root.child(self.render_titlebar(cx))
@@ -1762,6 +2180,32 @@ fn first_moved(new_order: &[usize], moving: &HashSet<usize>) -> usize {
         .unwrap_or(0)
 }
 
+/// The name a new tab gets: the first unused `Playlist N`, counting from one.
+fn next_playlist_name(existing: &[String]) -> String {
+    let mut number = 1;
+    loop {
+        let name = format!("Playlist {number}");
+        if !existing.contains(&name) {
+            return name;
+        }
+        number += 1;
+    }
+}
+
+/// Tab order as a result of moving the tab at `from` to `slot`, where `slot`
+/// counts tabs in the current order: zero is before the first tab and `count`
+/// the end. `order[step]` is the old index of the tab that ends up at `step`.
+fn reorder_playlists(count: usize, from: usize, slot: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).collect();
+    if from >= count {
+        return order;
+    }
+    let moved = order.remove(from);
+    let at = if slot > from { slot - 1 } else { slot };
+    order.insert(at.min(order.len()), moved);
+    order
+}
+
 fn path_key(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
@@ -1801,6 +2245,17 @@ fn show_notice(
 
 #[cfg(test)]
 mod tests {
+    //! Tests for the pure playlist-row and tab-order helpers.
+    //!
+    //! The CH-25 playlist collection lives in `SkaldApp` (`playlists`, `active`)
+    //! and its add/close/rename/activate/import operations plus
+    //! `shortcuts_blocked` need a GPUI `Context` or `Window`, so the headless
+    //! tests below cover the pure helpers those methods use:
+    //! `reorder_playlists` and `next_playlist_name`. The persisted collection's
+    //! invariants are covered through `PlayerState` in `src/settings/mod.rs`
+    //! and `src/repo_tests.rs`; per-playlist track isolation and import
+    //! de-duplication await a pure model surface.
+
     use super::*;
 
     fn selection(values: &[usize]) -> HashSet<usize> {
@@ -1876,5 +2331,63 @@ mod tests {
         assert_eq!(first_moved(&order, &selection(&[4])), 2);
         let order = drop_at(6, &[0], 6);
         assert_eq!(first_moved(&order, &selection(&[0])), 5);
+    }
+
+    #[test]
+    fn new_playlists_get_the_first_free_name() {
+        assert_eq!(next_playlist_name(&[]), "Playlist 1");
+        assert_eq!(next_playlist_name(&["Default".to_string()]), "Playlist 1");
+        assert_eq!(
+            next_playlist_name(&["Playlist 1".to_string(), "Playlist 3".to_string()]),
+            "Playlist 2"
+        );
+    }
+
+    #[test]
+    fn a_new_playlist_name_is_never_empty_or_already_taken() {
+        let existing = vec!["Default".to_string(), "Playlist 1".to_string()];
+        let name = next_playlist_name(&existing);
+        assert!(!name.trim().is_empty());
+        assert!(!existing.contains(&name));
+        assert_eq!(name, "Playlist 2");
+    }
+
+    /// The tab order as a result of moving the tab at `from` to `slot`.
+    fn moved_tab(from: usize, slot: usize, count: usize) -> Vec<usize> {
+        reorder_playlists(count, from, slot)
+    }
+
+    #[test]
+    fn a_moved_tab_lands_at_the_slot_it_was_dropped_on() {
+        assert_eq!(moved_tab(3, 0, 6), vec![3, 0, 1, 2, 4, 5]);
+        assert_eq!(moved_tab(0, 6, 6), vec![1, 2, 3, 4, 5, 0]);
+        assert_eq!(moved_tab(1, 3, 4), vec![0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn a_tab_dropped_beside_itself_stays_put() {
+        assert_eq!(moved_tab(1, 1, 4), vec![0, 1, 2, 3]);
+        assert_eq!(moved_tab(1, 2, 4), vec![0, 1, 2, 3]);
+        assert_eq!(moved_tab(0, 0, 3), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn a_moved_tab_reorders_three_tabs_in_both_directions() {
+        // Three tabs A, B, C: moving C to the front gives C, A, B; moving A to
+        // the end gives B, C, A.
+        assert_eq!(moved_tab(2, 0, 3), vec![2, 0, 1]);
+        assert_eq!(moved_tab(0, 3, 3), vec![1, 2, 0]);
+    }
+
+    #[test]
+    fn a_tab_destination_past_the_end_clamps_to_the_last_slot() {
+        assert_eq!(moved_tab(0, 99, 3), vec![1, 2, 0]);
+        assert_eq!(moved_tab(1, 99, 3), vec![0, 2, 1]);
+    }
+
+    #[test]
+    fn an_out_of_range_tab_move_is_ignored() {
+        assert_eq!(moved_tab(3, 0, 3), vec![0, 1, 2]);
+        assert_eq!(moved_tab(99, 1, 3), vec![0, 1, 2]);
     }
 }

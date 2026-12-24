@@ -8,6 +8,10 @@ for conventions and [TEMPLATE.md](TEMPLATE.md) for the page template.
 
 _Newest first._
 
+- [CH-25: Playlist tabs](pages/2026-12-18-ch-25-playlist-tabs.md) — Implemented playlist tabs in Skald, enabling multiple playlists with individual track orders, names, and playback states, while maintaining persistence and legacy migration. (2026-12-18)
+- [CH-25: Playlist tabs](pages/2026-12-18-playlist-tabs.md) — playlist tabs
+  above the track list with add, close, rename and drag-to-reorder, saved to
+  `state.json` and restored in saved order (2026-12-18)
 - [MNT-347: Metadata editor](pages/2026-12-17-mnt-347-metadata-editor.md) — The metadata editor subsystem was implemented, enabling users to edit ID3 and Vorbis tags via a right-click context menu, with fields for artist, title, album, year, track number, comment, genre, and cover art management, using the `lofty` crate for backend operations. (2026-12-17)
 - [MNT-347: Metadata editor](pages/2026-12-17-metadata-editor.md) — right-click
   row menu, metadata form for the seven standard tags and the embedded cover,
@@ -40,6 +44,7 @@ _Newest first._
 
 ### Playlist
 
+- [CH-25: Playlist tabs](pages/2026-12-18-playlist-tabs.md)
 - [MNT-339: Playlist manager](pages/2026-12-07-playlist-manager.md)
 - [CH-20: Saving the playlist](pages/2026-12-07-save-a-playlist.md)
 - [MNT-242: Skald follow-ups — reordering and progress knobs](pages/2026-11-09-reordering-and-knobs.md)
@@ -57,6 +62,7 @@ _Newest first._
   (the original knob sizing)
 - [Backdrop brightness cap and Select All](pages/2026-12-12-backdrop-cap-and-select-all.md)
 - [Light track-list panel and translucent spectrogram](pages/2026-12-14-light-panel-and-spectrum-alpha.md)
+- [CH-25: Playlist tabs](pages/2026-12-18-ch-25-playlist-tabs.md) — 2026-12-18
 
 ### Metadata
 

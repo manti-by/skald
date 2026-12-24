@@ -8,3 +8,5 @@ dist
 
 # Icon build scratch (iconset directory used by scripts/make-icons.sh)
 icons.iconset/
+
+wiki/INDEX.md.lock
