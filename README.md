@@ -13,8 +13,7 @@ Built with Rust and [GPUI](https://gpui.rs), and runs on macOS and Ubuntu 24.04.
 ## Features
 
 - Album art sidebar with a live, scrolling spectrogram beneath it.
-- Playlist tabs above the track list: add an empty playlist, close one, rename
-  it or drag it to reorder. Imports and window drops land in the active tab.
+- Playlist tabs above the track list for separate playlists.
 - One track list with index, artist, title, album, duration and bitrate.
 - Double-click or Enter plays; Space pauses; playback advances to the next track.
 - Drag files or folders onto the window to add them (folders are scanned

@@ -471,7 +471,12 @@ mod tests {
         let clamped = PlayerState::load(&dir);
         assert_eq!(clamped.playlists.len(), 2);
         assert!(clamped.active < clamped.playlists.len());
-        assert!(clamped.playlists.iter().all(|playlist| !playlist.name.trim().is_empty()));
+        assert!(
+            clamped
+                .playlists
+                .iter()
+                .all(|playlist| !playlist.name.trim().is_empty())
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

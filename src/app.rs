@@ -2185,7 +2185,7 @@ fn next_playlist_name(existing: &[String]) -> String {
     let mut number = 1;
     loop {
         let name = format!("Playlist {number}");
-        if !existing.iter().any(|taken| *taken == name) {
+        if !existing.contains(&name) {
             return name;
         }
         number += 1;
@@ -2348,7 +2348,7 @@ mod tests {
         let existing = vec!["Default".to_string(), "Playlist 1".to_string()];
         let name = next_playlist_name(&existing);
         assert!(!name.trim().is_empty());
-        assert!(!existing.iter().any(|taken| *taken == name));
+        assert!(!existing.contains(&name));
         assert_eq!(name, "Playlist 2");
     }
 

@@ -257,7 +257,9 @@ mod tests {
         let rows = ROW_HEIGHT * (VISIBLE_ROWS as f32 + 1.0);
         assert!(PANEL_HEIGHT >= rows, "panel {PANEL_HEIGHT} rows {rows}");
         // 444px was the panel's design-frame height before the strip existed.
-        assert!(TABS_HEIGHT + TABS_GAP + PANEL_HEIGHT <= 444.0);
+        const {
+            assert!(TABS_HEIGHT + TABS_GAP + PANEL_HEIGHT <= 444.0);
+        }
     }
 
     /// The slider thumb is an opaque grey, never pure white or black, so it
